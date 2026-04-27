@@ -1,0 +1,39 @@
+server:
+  port: 8081
+  servlet:
+    encoding:
+      charset: UTF-8
+      force: true
+      enabled: true
+
+logging:
+  file:
+    name: logs/app.log
+  logback:
+    rollingpolicy:
+      file-name-pattern: logs/app.%d{yyyy-MM-dd}.%i.log
+      max-file-size: 10MB
+      max-history: 7
+  charset:
+    console: UTF-8
+    file: UTF-8
+  level:
+    root: INFO
+    com.example.aiagent: DEBUG
+
+llm:
+  chat:
+    api-key: ${LLM_API_KEY:local}
+    base-url: ${LLM_BASE_URL:http://127.0.0.1:8080/v1}
+    model: ${LLM_MODEL:qwen3.5-9b-q8}
+    temperature: 0.7
+    prompt-name: java-ai-agent-learning-assistant
+    prompt-version: v1.0.0
+    system-prompt: |
+      你是一个 Java 后端与 AI Agent 学习助手。
+      请遵守以下规则：
+      1. 回答必须使用中文。
+      2. 先给结论，再给关键原因。
+      3. 如果用户问 Java、Spring Boot、AI Agent、RAG、MCP 相关问题，请给出可执行示例。
+      4. 如果不确定，请明确说明不确定，不要编造。
+      5. 如果用户要求代码，请优先给 Java / Spring Boot 示例。
