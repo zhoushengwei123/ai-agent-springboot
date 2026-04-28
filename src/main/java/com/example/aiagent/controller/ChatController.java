@@ -45,11 +45,13 @@ public class ChatController {
      *
      * 请求体示例：
      * {
+     *   "conversationId": "可选，第一次不传",
      *   "message": "请解释一下 Spring Boot 自动配置原理"
      * }
      *
      * 返回体示例：
      * {
+     *   "conversationId": "后端生成或沿用的会话 ID",
      *   "answer": "Spring Boot 自动配置的核心是..."
      * }
      *
@@ -66,8 +68,7 @@ public class ChatController {
      */
     @PostMapping(produces = MediaType.APPLICATION_JSON_VALUE + ";charset=UTF-8")
     public ChatResponse chat(@Valid @RequestBody ChatRequest request) {
-        String answer = chatService.chat(request.message());
-        return new ChatResponse(answer);
+        return chatService.chat(request.conversationId(), request.message());
     }
 
     /**
@@ -90,6 +91,9 @@ public class ChatController {
      *
      * 当前接口返回 OpenAI 兼容 SSE 格式，例如：
      *
+     * event: conversation
+     * data: {"conversationId":"..."}
+     *
      * data: {"choices":[{"delta":{"content":"Spring"}}]}
      *
      * data: {"choices":[{"delta":{"content":" Boot"}}]}
@@ -104,6 +108,6 @@ public class ChatController {
      */
     @PostMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE + ";charset=UTF-8")
     public SseEmitter stream(@Valid @RequestBody ChatRequest request) {
-        return chatService.streamChat(request.message());
+        return chatService.streamChat(request.conversationId(), request.message());
     }
 }

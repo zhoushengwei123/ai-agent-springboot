@@ -9,9 +9,11 @@
 - Spring Boot 调用 OpenAI 兼容 Chat API
 - 默认连接本地 llama.cpp / Qwen 模型
 - 支持通过环境变量切换 DeepSeek、Qwen API 或其他兼容服务
+- 使用 MyBatis-Plus 访问 MySQL
 - System Prompt 外置到 `application.yml`
 - Prompt 支持名称和版本配置
 - 日志写入 `logs/app.log`
+- 多轮对话保存到 MySQL
 
 ## 环境要求
 
@@ -79,7 +81,6 @@ PowerShell：
 
 ```powershell
 Invoke-RestMethod `
-  -Uri "http://localhost:8080/api/chat" `
   -Uri "http://localhost:8081/api/chat" `
   -Method Post `
   -ContentType "application/json; charset=utf-8" `
@@ -90,8 +91,84 @@ Invoke-RestMethod `
 
 ```json
 {
+  "conversationId": "后端生成的会话 ID",
   "answer": "Spring Boot 自动配置的核心是..."
 }
+```
+
+继续同一轮对话时，把上一次返回的 `conversationId` 带回来：
+
+```json
+{
+  "conversationId": "上一次返回的 conversationId",
+  "message": "继续解释它的核心注解"
+}
+```
+
+多轮对话当前保存到 MySQL。
+
+先创建数据库：
+
+```sql
+CREATE DATABASE ai_agent DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+```
+
+也可以直接执行项目里的建表脚本：
+
+```text
+docs/sql/mysql-schema.sql
+```
+
+启动前设置数据库密码：
+
+```powershell
+$env:MYSQL_HOST="localhost"
+$env:MYSQL_PORT="3306"
+$env:MYSQL_DATABASE="ai_agent"
+$env:MYSQL_USERNAME="root"
+$env:MYSQL_PASSWORD="你的 MySQL 密码"
+```
+
+如果使用当前远程 MySQL：
+
+```powershell
+$env:MYSQL_HOST="139.199.89.176"
+$env:MYSQL_PORT="3306"
+$env:MYSQL_DATABASE="ai_agent"
+$env:MYSQL_USERNAME="root"
+$env:MYSQL_PASSWORD="你的 MySQL 密码"
+```
+
+本地学习也可以使用未提交到 Git 的本地配置：
+
+```text
+config/application-local.yml
+```
+
+启动时指定：
+
+```powershell
+mvn spring-boot:run "-Dspring-boot.run.profiles=local"
+```
+
+项目使用的连接配置：
+
+```text
+jdbc:mysql://localhost:3306/ai_agent
+```
+
+当前会自动创建两张表：
+
+```text
+chat_session
+chat_message
+```
+
+提醒：
+
+```text
+spring.jpa.hibernate.ddl-auto=update 只适合学习和开发阶段。
+生产环境要用 Flyway 或 Liquibase 管理表结构。
 ```
 
 ## 测试流式接口
@@ -108,6 +185,9 @@ curl.exe -N `
 返回格式是 OpenAI 兼容 SSE，模型会边生成边返回：
 
 ```text
+event: conversation
+data: {"conversationId":"..."}
+
 data: {"choices":[{"delta":{"content":"Spring"}}]}
 
 data: {"choices":[{"delta":{"content":" Boot"}}]}
@@ -117,6 +197,15 @@ data:[DONE]
 
 Apifox 识别到 `Content-Type: text/event-stream` 后，会按 SSE 解析。
 由于这里返回的是 OpenAI 兼容格式，Apifox 可以自动合并 `choices[0].delta.content`。
+
+继续同一轮流式对话时，在请求体里带上 `conversationId`：
+
+```json
+{
+  "conversationId": "上一次返回的 conversationId",
+  "message": "继续解释它的核心注解"
+}
+```
 
 ## 测试稳定 JSON 输出
 

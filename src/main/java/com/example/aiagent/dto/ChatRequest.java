@@ -12,6 +12,15 @@ import jakarta.validation.constraints.NotBlank;
  */
 public record ChatRequest(
         /**
+         * 会话 ID。
+         *
+         * 第一次聊天可以不传，后端会自动创建并在响应里返回。
+         * 后续继续对话时，把上一次返回的 conversationId 带回来，
+         * 后端就能查到历史消息，让模型理解上下文。
+         */
+        String conversationId,
+
+        /**
          * 用户输入的问题。
          *
          * @NotBlank 表示：

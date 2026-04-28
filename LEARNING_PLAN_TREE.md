@@ -116,11 +116,11 @@ Java 后端开发
 
 ### 2.1 多轮对话数据结构
 
-- [ ] 设计 `conversationId`
-- [ ] 设计 `chat_session`
-- [ ] 设计 `chat_message`
-- [ ] 区分 `system` / `user` / `assistant`
-- [ ] 理解上下文窗口限制
+- [x] 设计 `conversationId`
+- [x] 设计 `chat_session`
+- [x] 设计 `chat_message`
+- [x] 区分 `system` / `user` / `assistant`
+- [x] 理解上下文窗口限制
 
 验收标准：
 
@@ -130,12 +130,13 @@ Java 后端开发
 
 ### 2.2 多轮对话接口
 
-- [ ] 改造 `/api/chat`
-- [ ] 请求参数增加 `conversationId`
-- [ ] 保存用户消息
-- [ ] 保存模型回答
-- [ ] 查询历史消息并拼接到 `messages`
-- [ ] 控制最大历史消息数量
+- [x] 改造 `/api/chat`
+- [x] 请求参数增加 `conversationId`
+- [x] 保存用户消息
+- [x] 保存模型回答
+- [x] 查询历史消息并拼接到 `messages`
+- [x] 控制最大历史消息数量
+- [x] 从内存存储升级到 MySQL 数据库存储
 
 验收标准：
 
@@ -145,10 +146,10 @@ Java 后端开发
 
 ### 2.3 多轮流式接口
 
-- [ ] 改造 `/api/chat/stream`
-- [ ] 流式输出过程中拼接完整回答
-- [ ] 流式结束后保存 assistant 消息
-- [ ] 异常时记录失败日志
+- [x] 改造 `/api/chat/stream`
+- [x] 流式输出过程中拼接完整回答
+- [x] 流式结束后保存 assistant 消息
+- [~] 异常时记录失败日志
 
 验收标准：
 

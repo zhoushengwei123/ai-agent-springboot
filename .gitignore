@@ -1,6 +1,10 @@
 target/
+data/
 .idea/
 *.iml
 .vscode/
 .env
+application-local.yml
+src/main/resources/application-local.yml
+config/application-local.yml
 *.log

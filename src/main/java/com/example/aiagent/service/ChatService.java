@@ -1,6 +1,8 @@
 package com.example.aiagent.service;
 
 import com.example.aiagent.config.ChatModelProperties;
+import com.example.aiagent.dto.ChatResponse;
+import com.example.aiagent.model.ChatMessage;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
@@ -59,6 +61,7 @@ public class ChatService {
      * 非流式接口的特点是：等模型完整生成后，一次性拿到完整 JSON。
      */
     private final RestClient.Builder restClientBuilder;
+    private final ConversationService conversationService;
 
     /**
      * Jackson 的 JSON 工具。
@@ -88,13 +91,16 @@ public class ChatService {
      * 4. 调用 /chat/completions。
      * 5. 从 choices[0].message.content 提取最终答案。
      *
+     * @param conversationId 会话 ID，第一次可以为空
      * @param userMessage 用户输入的问题
-     * @return 大模型完整回答
+     * @return 会话 ID 和大模型完整回答
      */
-    public String chat(String userMessage) {
+    public ChatResponse chat(String conversationId, String userMessage) {
         if (!StringUtils.hasText(chatModelProperties.apiKey())) {
             throw new IllegalStateException("请先配置环境变量 LLM_API_KEY，使用本地模型时可设置为 local");
         }
+
+        String resolvedConversationId = conversationService.resolveConversationId(conversationId, userMessage);
 
         RestClient restClient = restClientBuilder
                 // baseUrl 例子：http://127.0.0.1:8080/v1
@@ -106,7 +112,10 @@ public class ChatService {
                 .defaultHeader("Content-Type", MediaType.APPLICATION_JSON_VALUE)
                 .build();
 
-        Map<String, Object> requestBody = buildChatRequestBody(userMessage, false);
+        conversationService.addMessage(resolvedConversationId, "user", userMessage);
+
+        List<Map<String, String>> messages = buildConversationMessages(resolvedConversationId);
+        Map<String, Object> requestBody = buildChatRequestBody(messages, false);
 
         JsonNode response = restClient.post()
                 // 最终请求地址 = baseUrl + /chat/completions。
@@ -125,7 +134,10 @@ public class ChatService {
             throw new IllegalStateException("大模型响应格式异常：" + response);
         }
 
-        return content.asText();
+        String answer = content.asText();
+        conversationService.addMessage(resolvedConversationId, "assistant", answer);
+
+        return new ChatResponse(resolvedConversationId, answer);
     }
 
     /**
@@ -134,13 +146,17 @@ public class ChatService {
      * 这个方法会立即返回 SseEmitter。
      * 真正调用模型和推送数据的工作放到线程池里执行。
      *
+     * @param conversationId 会话 ID，第一次可以为空
      * @param userMessage 用户输入的问题
      * @return SseEmitter，Spring MVC 会用它持续向客户端写 SSE 事件
      */
-    public SseEmitter streamChat(String userMessage) {
+    public SseEmitter streamChat(String conversationId, String userMessage) {
         if (!StringUtils.hasText(chatModelProperties.apiKey())) {
             throw new IllegalStateException("请先配置环境变量 LLM_API_KEY，使用本地模型时可设置为 local");
         }
+
+        String resolvedConversationId = conversationService.resolveConversationId(conversationId, userMessage);
+        conversationService.addMessage(resolvedConversationId, "user", userMessage);
 
         // 0L 表示不主动超时。学习阶段这样方便测试。
         // 生产环境一般建议设置明确超时时间，例如 3 分钟。
@@ -148,7 +164,15 @@ public class ChatService {
 
         chatStreamExecutor.execute(() -> {
             try {
-                streamFromModel(userMessage, emitter);
+                emitter.send(SseEmitter.event()
+                        .name("conversation")
+                        .data(Map.of("conversationId", resolvedConversationId), MediaType.APPLICATION_JSON));
+
+                String assistantAnswer = streamFromModel(resolvedConversationId, emitter);
+                if (StringUtils.hasText(assistantAnswer)) {
+                    conversationService.addMessage(resolvedConversationId, "assistant", assistantAnswer);
+                }
+
                 // complete 表示服务端已经发送完所有 SSE 数据。
                 emitter.complete();
             } catch (Exception exception) {
@@ -185,8 +209,8 @@ public class ChatService {
      *
      * Apifox 就可以自动合并消息片段，并按 Markdown 预览。
      */
-    private void streamFromModel(String userMessage, SseEmitter emitter) throws Exception {
-        Map<String, Object> requestBody = buildChatRequestBody(userMessage, true);
+    private String streamFromModel(String conversationId, SseEmitter emitter) throws Exception {
+        Map<String, Object> requestBody = buildChatRequestBody(buildConversationMessages(conversationId), true);
 
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(chatModelProperties.baseUrl() + "/chat/completions"))
@@ -206,6 +230,8 @@ public class ChatService {
             throw new IllegalStateException("大模型流式接口调用失败，HTTP " + response.statusCode() + "：" + errorBody);
         }
 
+        StringBuilder assistantAnswer = new StringBuilder();
+
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(response.body(), StandardCharsets.UTF_8))) {
             String line;
             while ((line = reader.readLine()) != null) {
@@ -222,6 +248,8 @@ public class ChatService {
                 }
 
                 if (StringUtils.hasText(data)) {
+                    appendDeltaContent(data, assistantAnswer);
+
                     // 透传模型返回的 JSON，而不是改成纯文本。
                     // 这样客户端拿到的是 OpenAI 兼容 SSE：
                     // data: {"choices":[{"delta":{"content":"..."}}]}
@@ -229,6 +257,8 @@ public class ChatService {
                 }
             }
         }
+
+        return assistantAnswer.toString();
     }
 
     /**
@@ -244,17 +274,37 @@ public class ChatService {
      * user：用户消息，也就是用户真正问的问题。
      * assistant：模型历史回答。后面做多轮对话时会用到。
      */
-    private Map<String, Object> buildChatRequestBody(String userMessage, boolean stream) {
+    private Map<String, Object> buildChatRequestBody(List<Map<String, String>> messages, boolean stream) {
         return Map.of(
                 "model", chatModelProperties.model(),
                 "temperature", chatModelProperties.temperature(),
                 "stream", stream,
-                "messages", buildMessages(userMessage)
+                "messages", messages
         );
     }
 
     /**
-     * 构造 messages 数组。
+     * 构造多轮对话 messages 数组。
+     *
+     * 结构：
+     * 1. 第一条永远是 system prompt。
+     * 2. 后面追加最近若干条 user / assistant 历史消息。
+     *
+     * 这样模型才能理解“继续解释”“上面那个问题”等上下文指代。
+     */
+    private List<Map<String, String>> buildConversationMessages(String conversationId) {
+        List<Map<String, String>> messages = new java.util.ArrayList<>();
+        messages.add(Map.of("role", "system", "content", chatModelProperties.systemPrompt()));
+
+        for (ChatMessage message : conversationService.getRecentMessages(conversationId)) {
+            messages.add(Map.of("role", message.role(), "content", message.content()));
+        }
+
+        return messages;
+    }
+
+    /**
+     * 构造单轮 messages 数组。
      *
      * 企业项目里通常会把 Prompt 和用户输入分开处理：
      * 1. System Prompt 来自配置、数据库或 Prompt 管理平台。
@@ -263,11 +313,103 @@ public class ChatService {
      * 不要把用户输入拼接进 System Prompt。
      * 这样可以减少规则污染，也方便后续做 Prompt 版本管理。
      */
-    private List<Map<String, String>> buildMessages(String userMessage) {
+    private List<Map<String, String>> buildSingleTurnMessages(String userMessage) {
         return List.of(
                 Map.of("role", "system", "content", chatModelProperties.systemPrompt()),
                 Map.of("role", "user", "content", userMessage)
         );
+    }
+
+    /**
+     * 从 OpenAI 兼容流式 JSON 中提取 delta.content，并拼接成完整回答。
+     *
+     * 流式接口返回给客户端的是一段段 JSON：
+     * {"choices":[{"delta":{"content":"Spring"}}]}
+     *
+     * 但数据库里需要保存完整 assistant 回答，
+     * 所以服务端要把每个 content 片段 append 到 StringBuilder。
+     *
+     * JsonNode 是 Jackson 提供的“通用 JSON 节点对象”。
+     * 你可以把它理解成一个可以表示任意 JSON 的树形结构：
+     * - JSON 对象：JsonNode
+     * - JSON 数组：JsonNode
+     * - 字符串字段：JsonNode
+     * - 数字字段：JsonNode
+     *
+     * 使用 JsonNode 的好处是：
+     * 不需要提前定义完整 Java DTO，也能一层一层读取 JSON 字段。
+     */
+    private void appendDeltaContent(String data, StringBuilder assistantAnswer) {
+        try {
+            // 把模型返回的一段 JSON 字符串解析成 JsonNode 树。
+            //
+            // data 示例：
+            // {"choices":[{"delta":{"content":"Spring"}}]}
+            //
+            // 解析后 root 就代表整个 JSON 对象。
+            JsonNode root = objectMapper.readTree(data);
+
+            // 逐层读取：
+            // root.path("choices")  取 choices 字段，它是一个数组。
+            // .path(0)              取 choices 数组里的第 0 个元素。
+            // .path("delta")        取第 0 个元素里的 delta 字段。
+            //
+            // 对应 JSON：
+            // {
+            //   "choices": [
+            //     {
+            //       "delta": {
+            //         "content": "Spring"
+            //       }
+            //     }
+            //   ]
+            // }
+            JsonNode delta = root.path("choices").path(0).path("delta");
+
+            // 从 delta 节点里取 content 字段。
+            //
+            // 普通聊天模型的流式文本通常在这里：
+            // choices[0].delta.content
+            JsonNode content = delta.path("content");
+
+            // 判断 content 是否是 JSON 字符串类型。
+            //
+            // 只有当它真的是字符串时，才可以安全地 asText()。
+            // 例如：
+            // "content": "Spring"
+            if (content.isTextual()) {
+                // 把 content 节点转成 Java String，并追加到完整回答里。
+                //
+                // assistantAnswer 是 StringBuilder：
+                // 第一次 append "Spring"
+                // 第二次 append " Boot"
+                // 最后拼成 "Spring Boot..."
+                assistantAnswer.append(content.asText());
+
+                // 已经拿到普通回答内容，就直接返回。
+                // 不再继续判断 reasoning_content。
+                return;
+            }
+
+            // 有些推理模型不会把中间推理内容放在 content，
+            // 而是放在 reasoning_content。
+            //
+            // 这里做兼容处理：
+            // 如果没有 content，但有 reasoning_content，也把它拼进去。
+            JsonNode reasoningContent = delta.path("reasoning_content");
+            if (reasoningContent.isTextual()) {
+                // 把推理内容追加到完整回答。
+                //
+                // 注意：
+                // 生产项目里是否保存 reasoning_content，要看产品要求。
+                // 有些场景不希望把推理过程展示或保存给用户。
+                assistantAnswer.append(reasoningContent.asText());
+            }
+        } catch (Exception exception) {
+            // 如果 data 不是合法 JSON，或者解析过程中出现其他异常，
+            // 就抛出业务异常，让外层 SSE 逻辑 completeWithError。
+            throw new IllegalStateException("解析流式响应失败：" + data, exception);
+        }
     }
 
 }
