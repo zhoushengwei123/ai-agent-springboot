@@ -118,6 +118,99 @@ data:[DONE]
 Apifox 识别到 `Content-Type: text/event-stream` 后，会按 SSE 解析。
 由于这里返回的是 OpenAI 兼容格式，Apifox 可以自动合并 `choices[0].delta.content`。
 
+## 测试稳定 JSON 输出
+
+接口：
+
+```text
+POST http://localhost:8081/api/prompt/json/intent
+```
+
+请求体：
+
+```json
+{
+  "message": "帮我写一个 Spring Boot Controller 示例"
+}
+```
+
+期望返回：
+
+```json
+{
+  "intent": "CODE_HELP",
+  "summary": "用户想要一个 Spring Boot Controller 代码示例",
+  "needTool": false,
+  "keywords": ["Spring Boot", "Controller", "示例"],
+  "confidence": 0.95
+}
+```
+
+这个接口用于练习结构化输出。后端会用 Jackson 解析模型返回内容，如果模型没有返回合法 JSON，接口会报错。
+
+## 测试不稳定 JSON 输出
+
+接口：
+
+```text
+POST http://localhost:8081/api/prompt/json/intent/loose
+```
+
+请求体：
+
+```json
+{
+  "message": "你随便分析一下：帮我查订单 1001 的物流状态，顺便解释为什么要用 JSON"
+}
+```
+
+这个接口故意放宽 Prompt、提高 temperature、关闭 `response_format`，用于观察不稳定情况。
+真实业务不要使用这个接口作为决策依据。
+
+## 测试只根据资料回答
+
+接口：
+
+```text
+POST http://localhost:8081/api/prompt/context/qa
+```
+
+资料中有答案：
+
+```json
+{
+  "question": "员工每年有几天年假？"
+}
+```
+
+期望返回：
+
+```json
+{
+  "answer": "员工入职满一年后，每年享有 5 天年假。",
+  "references": ["资料1"]
+}
+```
+
+资料中没有答案：
+
+```json
+{
+  "question": "员工每天几点上班？"
+}
+```
+
+期望返回：
+
+```json
+{
+  "answer": "资料中未提供。",
+  "references": []
+}
+```
+
+这个接口用于练习 RAG 的前置能力：把资料作为 context 注入 Prompt，并约束模型不能使用资料外信息。
+
 ## 查看日志
 
 日志文件：

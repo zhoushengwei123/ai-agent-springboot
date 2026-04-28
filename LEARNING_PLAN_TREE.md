@@ -54,8 +54,8 @@ Java 后端开发
 - [x] 理解 SSE
 - [x] 理解 `SseEmitter`
 - [x] 实现流式接口 `/api/chat/stream`
-- [ ] 用 Apifox 测试 SSE 流式效果
-- [ ] 用一个简单 HTML 页面测试流式输出
+- [x] 用 Apifox 测试 SSE 流式效果
+- [x] 用一个简单 HTML 页面测试流式输出
 
 验收标准：
 
@@ -90,9 +90,15 @@ Java 后端开发
 - [x] 将 System Prompt 从代码外置到 `application.yml`
 - [x] 增加 Prompt 名称和版本
 - [x] 增加 Prompt 配置校验
-- [ ] 练习稳定输出 JSON
-- [ ] 练习“只根据资料回答”
-- [ ] 练习“不知道就回答资料中未提供”
+- [~] 练习稳定输出 JSON
+- [x] 新增稳定 JSON 输出练习接口 `/api/prompt/json/intent`
+- [x] 新增不稳定 JSON 输出示范接口 `/api/prompt/json/intent/loose`
+- [x] 增加 JSON 语法校验
+- [x] 增加 JSON 业务字段校验
+- [x] 增加一次失败修复重试
+- [~] 练习“只根据资料回答”
+- [x] 新增固定 context 问答接口 `/api/prompt/context/qa`
+- [~] 练习“不知道就回答资料中未提供”
 - [ ] 练习低 temperature 场景
 - [ ] 练习代码解释 Prompt
 - [ ] 练习日志分析 Prompt
