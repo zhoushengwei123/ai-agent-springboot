@@ -14,6 +14,11 @@
 - Prompt 支持名称和版本配置
 - 日志写入 `logs/app.log`
 - 多轮对话保存到 MySQL
+- Tool Calling 基础接口 `/api/chat/tools`
+- 已实现第一个工具 `getCurrentTime`
+- 已实现安全四则运算工具 `calculate`
+- 已实现数据库查询工具 `queryUserById`
+- 已实现模拟通知工具 `sendNotification`
 
 ## 环境要求
 
@@ -29,7 +34,7 @@ Maven 3.8+
 ```yaml
 server.port: 8081
 llm.chat.base-url: http://127.0.0.1:8080/v1
-llm.chat.model: qwen3.5-9b-q8
+llm.chat.model: Qwen3.6-27B-Q3_K_M.gguf
 llm.chat.api-key: local
 ```
 
@@ -37,7 +42,7 @@ llm.chat.api-key: local
 
 ```powershell
 cd "C:\Users\dev\Documents\New project"
-.\start_qwen35_9b_q8_64k.ps1
+.\start_qwen36_27b_q3_rag.ps1
 ```
 
 再启动 Spring Boot：
@@ -50,11 +55,52 @@ mvn spring-boot:run
 ## 切换到在线模型
 
 ```powershell
-$env:LLM_BASE_URL="https://api.deepseek.com"
-$env:LLM_MODEL="deepseek-chat"
-$env:LLM_API_KEY="你的 DeepSeek API Key"
+$env:LLM_CHAT_BASE_URL="https://api.deepseek.com"
+$env:LLM_CHAT_MODEL="deepseek-chat"
+$env:LLM_CHAT_API_KEY="你的 DeepSeek API Key"
 mvn spring-boot:run
 ```
+
+## 本地部署 TEI Rerank
+
+结论：RAG 重排默认优先走 TEI，TEI 不可用时自动降级到 `llm-judge`。
+
+CPU 版启动：
+
+```powershell
+docker compose -f docker/docker-compose-tei.yml up -d
+```
+
+NVIDIA GPU 版启动（4070 Ti Super 推荐用这个）：
+
+```powershell
+docker compose -f docker/docker-compose-tei.yml -f docker/docker-compose-tei-gpu.yml up -d
+```
+
+验证 `/rerank`：
+
+```powershell
+Invoke-RestMethod `
+  -Uri "http://127.0.0.1:8082/rerank" `
+  -Method Post `
+  -ContentType "application/json; charset=utf-8" `
+  -Body '{"query":"退款需要什么材料","texts":["退货退款需要订单号和商品照片","今天天气不错"],"raw_scores":false}'
+```
+
+启动 GLM-5.2 + TEI：
+
+```powershell
+.\scripts\start-zai-glm52.ps1 -ApiKey "你的智谱 API Key"
+```
+
+临时退回 LLM-as-judge：
+
+```powershell
+$env:LLM_RAG_RERANK_PROVIDER="llm-judge"
+mvn spring-boot:run
+```
+
+提醒：CPU 版适合功能验证；正式压测建议用 GPU 版，否则 `BAAI/bge-reranker-v2-m3` 延迟会明显偏高。
 
 ## 配置 System Prompt
 
@@ -207,6 +253,85 @@ Apifox 识别到 `Content-Type: text/event-stream` 后，会按 SSE 解析。
 }
 ```
 
+## 测试工具调用接口
+
+接口：
+
+```text
+POST http://localhost:8081/api/chat/tools
+```
+
+请求体：
+
+```json
+{
+  "message": "现在几点？"
+}
+```
+
+PowerShell：
+
+```powershell
+Invoke-RestMethod `
+  -Uri "http://localhost:8081/api/chat/tools" `
+  -Method Post `
+  -ContentType "application/json; charset=utf-8" `
+  -Body '{"message":"现在几点？"}'
+```
+
+当前已注册工具：
+
+```text
+getCurrentTime
+calculate
+queryUserById
+```
+
+提醒：
+
+```text
+本地模型需要支持 OpenAI 兼容 tools/tool_calls，才能真正自动触发工具。
+如果模型没有返回 tool_calls，接口会退化为普通聊天回答。
+```
+
+计算工具测试 Body：
+
+```json
+{
+  "message": "帮我计算 128 * 36 + 520 等于多少"
+}
+```
+
+`calculate` 只支持安全四则运算：
+
+```text
+数字
++ - * /
+小数点
+空格
+括号
+```
+
+用户查询工具测试 Body：
+
+```json
+{
+  "message": "帮我查询用户 1 的资料"
+}
+```
+
+使用 `queryUserById` 前，先确认 MySQL 已执行：
+
+```text
+docs/sql/mysql-schema.sql
+```
+
+该脚本会创建演示表：
+
+```text
+demo_user
+```
+
 ## 测试稳定 JSON 输出
 
 接口：
@@ -318,6 +443,7 @@ Get-Content .\logs\app.log -Wait -Encoding UTF8
 
 下一课会继续加：
 
-- `conversationId`
-- 多轮对话历史
-- 聊天记录保存
+- `calculate` 工具
+- 工具调用审计日志
+- 工具调用失败处理
+- 人工确认机制

@@ -4,10 +4,18 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
+    <!-- ============================================================ -->
+    <!-- 第 0.5 阶段：Spring Boot 3.3.6 → 4.0 大版本升级                -->
+    <!-- ============================================================ -->
+    <!-- 为什么要升 Boot 4：
+       - Spring Boot 3.x 于 2026-06-30 EOL（升级时剩 3 天）
+       - Spring AI 2.0 GA 基于 Boot 4.0 + Framework 7 + Jakarta EE 11，
+         不能在 Boot 3.x 上使用（硬性前置条件）
+       - Boot 4 要求 Servlet 6.1 基线，本项目的 jakarta.* 已全部就位 -->
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>3.3.6</version>
+        <version>4.0.0</version>
         <relativePath/>
     </parent>
 
@@ -18,13 +26,51 @@
     <description>Spring Boot AI Agent learning project</description>
 
     <properties>
+        <!-- Boot 4 最低要求 Java 17；本机实际运行在 JDK 21（虚拟线程友好）。
+             保持 17 是为了让"兼容性边界"显式可见，不依赖 21 特性。 -->
         <java.version>17</java.version>
+        <!-- Spring AI 版本集中在这里，方便后续阶段升级时只改一处。
+             2.0.0 于 2026-06-12 GA，基于 Boot 4.0 + Framework 7。 -->
+        <spring-ai.version>2.0.0</spring-ai.version>
+        <!-- 第 7 阶段：LangGraph4j Workflow 编排核心库。
+             1.8.20 是 2026-06-29 开工前按官方仓库 / Maven Central 确认的当前版本，
+             且其 parent pom 明确对齐 Spring AI 2.0.0。 -->
+        <langgraph4j.version>1.8.20</langgraph4j.version>
     </properties>
 
+    <!-- ============================================================ -->
+    <!-- Spring AI BOM（Bill of Materials）                            -->
+    <!-- ============================================================ -->
+    <!-- 为什么用 BOM 而不是直接写 starter 版本：
+       - Spring AI 由几十个模块组成（chat/embedding/vector-store/mcp/advisor...），
+         各模块版本必须严格对齐，否则会出现 API 不匹配。
+       - BOM 统一管理所有 spring-ai-* 的版本，下面 <dependencies> 里只写坐标不写 version。
+       - ⚠️ 已知坑（GitHub #6465）：2.0 starter 曾误拉 Boot 4.1.0 依赖。
+         用 Boot parent 锁定 Boot 版本可规避（parent 优先级高于传递依赖）。 -->
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>org.springframework.ai</groupId>
+                <artifactId>spring-ai-bom</artifactId>
+                <version>${spring-ai.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
     <dependencies>
+        <!-- ============================================================ -->
+        <!-- Web 层（Boot 4 调整）                                          -->
+        <!-- ============================================================ -->
+        <!-- Boot 4 的官方迁移指南：spring-boot-starter-web 被标记为 deprecated，
+             推荐改用 spring-boot-starter-webmvc（Servlet 技术栈）。
+             - webmvc 是显式的"我用 Servlet/MVC"声明，与 webflux 区分开
+             - Boot 4 基于 Servlet 6.1 + Jakarta EE 11
+             - 功能上和旧的 starter-web 完全等价（Controller/SseEmitter/MultipartFile 全在） -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-web</artifactId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
         </dependency>
 
         <dependency>
@@ -32,10 +78,45 @@
             <artifactId>spring-boot-starter-validation</artifactId>
         </dependency>
 
+        <!-- ============================================================ -->
+        <!-- MyBatis-Plus（Boot 4 兼容 —— 本阶段最关键的依赖变更）          -->
+        <!-- ============================================================ -->
+        <!-- ⚠️ 这不是简单的"升版本号"，是"换 artifactId 坐标"：
+             旧：mybatis-plus-spring-boot3-starter:3.5.7（绑定 mybatis-spring 2.x）
+             新：mybatis-plus-spring-boot4-starter:3.5.15（绑定 mybatis-spring 4.0.x）
+
+             为什么必须换：
+             - GitHub #7009：boot3-starter 内部依赖的 mybatis-spring 2.1.2 与
+               Spring Framework 7（Boot 4）不兼容，启动报 "Invalid...XXX" 类错误。
+             - 官方专门为 Boot 4 发了 boot4-starter，内部绑定了 mybatis-spring 4.0.x。
+             - 版本号 3.5.15 是 2025-11-30 发布的 Maven Central 最新版。
+
+             影响面（本阶段需回归验证）：
+             - 11 个 BaseMapper 接口
+             - 11 个 @TableName/@TableId/@TableField 实体
+             - 2 个自定义 TypeHandler（JsonbTypeHandler / PgLongArrayTypeHandler）
+               ← 这是最大风险点，依赖 MyBatis 核心 API
+             - 1 个 MybatisPlusInterceptor 分页插件 -->
         <dependency>
             <groupId>com.baomidou</groupId>
-            <artifactId>mybatis-plus-spring-boot3-starter</artifactId>
-            <version>3.5.7</version>
+            <artifactId>mybatis-plus-spring-boot4-starter</artifactId>
+            <version>3.5.15</version>
+        </dependency>
+
+        <!-- ============================================================ -->
+        <!-- MyBatis-Plus 分页插件补充依赖（3.5.9+ breaking change）        -->
+        <!-- ============================================================ -->
+        <!-- ⚠️ 升级坑（GitHub #6559）：MyBatis-Plus 从 3.5.9 起把 jsqlparser
+             及依赖它的分页插件 PaginationInnerInterceptor 从 mybatis-plus-extension
+             拆成了独立模块 mybatis-plus-jsqlparser。
+             不加这个依赖会编译报错：找不到符号 PaginationInnerInterceptor。
+             这是 MyBatis-Plus 为了避免 jsqlparser 的 GPL 协议传染核心包而做的解耦。
+
+             版本必须和 starter 严格对齐（都是 3.5.15），否则分页插件行为不一致。 -->
+        <dependency>
+            <groupId>com.baomidou</groupId>
+            <artifactId>mybatis-plus-jsqlparser</artifactId>
+            <version>3.5.15</version>
         </dependency>
 
         <dependency>
@@ -44,10 +125,181 @@
             <scope>runtime</scope>
         </dependency>
 
+        <!-- PostgreSQL JDBC 驱动（第五阶段：用于 pgvector 向量数据库） -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+
+        <!-- ============================================================ -->
+        <!-- Apache Tika：文档解析（第五阶段步骤 2）                       -->
+        <!-- ============================================================ -->
+        <!-- 一个 API 解析 PDF/Word/Excel/PPT/HTML/Markdown/TXT 等 1000+ 种格式 -->
+        <!-- tika-core：核心 API（Facade）                                  -->
+        <!-- tika-parsers-standard-package：捆绑所有解析器（PDFBox/POI 等）   -->
+        <!-- 注意：这个包很大（约 30MB），因为它捆绑了所有格式解析器            -->
+        <dependency>
+            <groupId>org.apache.tika</groupId>
+            <artifactId>tika-core</artifactId>
+            <version>2.9.2</version>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.tika</groupId>
+            <artifactId>tika-parsers-standard-package</artifactId>
+            <version>2.9.2</version>
+        </dependency>
+
         <dependency>
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>
             <optional>true</optional>
+        </dependency>
+
+        <!-- ============================================================ -->
+        <!-- Spring AI 2.0 GA —— 本阶段引入的"新地基"                      -->
+        <!-- ============================================================ -->
+        <!-- 这是第 0.5 阶段的核心交付之一，但本阶段"只引依赖、配通、不写业务代码"。
+             业务代码（ChatClient 重写 ChatService）留到第 1 阶段，放 springai/ 子包。
+
+             为什么是 spring-ai-starter-model-openai：
+             - 命名规则：1.0 GA 起统一改成 spring-ai-starter-* 前缀
+               （旧的 *-spring-boot-starter 后缀已废弃，主纲 V2 里的旧坐标已过时）
+             - 我们的本地 llama.cpp 跑的是 OpenAI 兼容协议（/v1/chat/completions），
+               所以用 openai 这个 starter 对接，而不是 ollama/deepseek 等
+             - 版本由上面 spring-ai-bom 管理，这里不写 version
+
+             这个 starter 会自动装配：
+             - OpenAiChatModel（ChatClient 的底层模型抽象）
+             - OpenAiEmbeddingModel（RAG 向量化，第 4 阶段用）
+             - 对应的 auto-configuration（读 spring.ai.openai.* 配置）
+
+             注意：Spring AI 2.0 把"工具执行"从 ChatModel 移除了，
+             统一交给 ToolCallingAdvisor（第 2 阶段会重点学）。 -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-model-openai</artifactId>
+        </dependency>
+
+        <!-- ============================================================ -->
+        <!-- Spring AI VectorStore 抽象（第 4 阶段：Advisor 版 RAG）       -->
+        <!-- ============================================================ -->
+        <!-- 本阶段先引入 Spring AI 的 VectorStore 接口层，而不是直接切换
+             到官方 PgVectorStore 自动建表方案。
+
+             原因：
+             - 项目已经有 PgKnowledgeChunkMapper + pgvector/halfvec/HNSW 的生产化查询；
+             - 直接换官方 PgVectorStore 会牵涉表结构、写入链路和历史数据迁移，阶段范围过大；
+             - 先写一个适配器把现有 pgvector 检索结果转成 Spring AI Document，
+               既接入框架抽象，也保留前面阶段已经验证过的混合检索与 rerank 能力。 -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-vector-store</artifactId>
+        </dependency>
+
+        <!-- ============================================================ -->
+        <!-- LangGraph4j（第 7 阶段：Workflow Orchestrator）               -->
+        <!-- ============================================================ -->
+        <!-- 为什么先只引 core：
+             - 第 7 阶段重点是 StateGraph / Checkpoint / Interrupt 这些“图编排内核”；
+             - 节点内部的 LLM 仍直接复用 Spring AI ChatClient；
+             - 这样能最清楚地看到：LangGraph4j 负责主流程状态机，Spring AI 负责单节点智能。 -->
+        <dependency>
+            <groupId>org.bsc.langgraph4j</groupId>
+            <artifactId>langgraph4j-core</artifactId>
+            <version>${langgraph4j.version}</version>
+        </dependency>
+
+        <!-- ============================================================ -->
+        <!-- Jackson 2 兼容模块（Boot 4 过渡期保留现有 Jackson 2 代码）     -->
+        <!-- ============================================================ -->
+        <!-- Boot 4 默认切到 Jackson 3（tools.jackson.* 包），但：
+             - Jackson 3 仍保留 com.fasterxml.jackson 包名做向后兼容
+             - 项目有 33 个文件、72 处 com.fasterxml.jackson 的 import
+             - 第 0.5 阶段原则是"最小生产改造"，不一次性迁移 Jackson
+
+             加这个模块 + application.yml 里的 spring.jackson.use-jackson2-defaults=true，
+             让现有 ObjectMapper / JsonNode / ObjectNode 代码零改动继续跑。
+             Jackson 2→3 迁移留作后续独立小步（不属于本阶段范围）。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-jackson2</artifactId>
+        </dependency>
+
+        <!-- ============================================================ -->
+        <!-- Spring for Apache Kafka（阶段 K：长期记忆 embedding 投递链路升级） -->
+        <!-- ============================================================ -->
+        <!-- 为什么引入：
+           - 阶段 H 用 DB outbox 表 + 手写 worker 轮询实现 embedding 异步构建。
+             学习阶段可用，但生产场景下 embedding 投递量大、需要跨实例消费、
+             需要独立的死信队列和退避策略，单表轮询难支撑。
+           - 阶段 K 把"投递"链路升级为 Kafka：事务性 Outbox + Polling Publisher
+             + @KafkaListener 消费 + DefaultErrorHandler 退避 + DLT。
+
+        版本：
+           - spring-kafka 4.0.x 是 Spring 官方为 Boot 4.0 + Spring Framework 7
+             配套发布的 GA 版本（2025-11-18 GA，与 Boot 4.0.0 同周发布）。
+           - 这里不写 <version>，由 spring-boot-starter-parent:4.0.0 统一管理，
+             保证和 Boot 4 严格对齐（避免手动锁版本带来的 SF7 兼容风险）。
+           - 官方兼容矩阵：spring-kafka 4.0.x ↔ Boot 4.0.x ↔ SF 7.0.x ↔ kafka-clients 4.x。
+           - Java 17 是 SF 7 的 baseline，满足本项目 java.version=17 要求。
+
+        这个 starter 会自动装配：
+           - KafkaTemplate（由我们的 MemoryKafkaConfig 显式覆盖 ProducerFactory）
+           - @KafkaListener 注解处理（ConcurrentKafkaListenerContainerFactory）
+           - spring.kafka.* 配置绑定
+
+        注意 Spring Kafka 4 的 breaking change：
+           - 移除了对 Spring Retry 的依赖，退避改用 Spring core 的
+             ExponentialBackOffWithMaxRetries（配置在 DefaultErrorHandler 上）。
+           - DLT 命名约定从 <topic>.DLT 改成 <topic>-dlt，需显式配置 topic 解析器。 -->
+        <dependency>
+            <groupId>org.springframework.kafka</groupId>
+            <artifactId>spring-kafka</artifactId>
+        </dependency>
+
+        <!-- ============================================================
+             Query 改写模块依赖（阶段：query-rewrite）
+             ============================================================
+
+        spring-boot-starter-data-redis（L2 分布式缓存）
+           - Query 改写结果的分布式缓存，多实例同步。
+           - 由 spring-boot-starter-parent:4.0.0 统一管理版本（Lettuce + RedisTemplate 自动装配）。
+           - 配套在 application.yml 配 spring.data.redis.host/port。
+
+        caffeine（L1 本地缓存）
+           - 单实例进程内缓存，0 序列化开销。
+           - com.github.ben-manes.caffeine:caffeine 由 parent 管理。
+           - 和 Redis 组成两级缓存：L1 miss → L2 → LLM 调用。
+
+        resilience4j-spring-boot3（熔断器）
+           - Query 改写是检索前置，不能因 LLM 慢/挂拖垮整条 RAG 链路。
+           - 50% 失败率熔断 30 秒，开的时候直接跳过改写（fail-open）。
+           - 注意：官方无 Boot 4 适配，但 2.2.x 在 Boot 4 + SF7 下可工作
+             （只用 CircuitBreaker Registry，不依赖 Boot 3 自动装配的特有 API）。
+             手动 @Bean 暴露 CircuitBreaker，不走 auto-config，规避兼容风险。
+        -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-redis</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.github.ben-manes.caffeine</groupId>
+            <artifactId>caffeine</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.github.resilience4j</groupId>
+            <artifactId>resilience4j-spring-boot3</artifactId>
+            <version>2.2.0</version>
+        </dependency>
+
+        <!-- spring-kafka-test：提供 @EmbeddedKafka 等测试支持。
+             阶段 K 主测试仍沿用项目纯 Mockito 风格（零 @SpringBootTest），
+             引这个依赖是为后续可选的端到端集成测试预留，当前阶段不强依赖。 -->
+        <dependency>
+            <groupId>org.springframework.kafka</groupId>
+            <artifactId>spring-kafka-test</artifactId>
+            <scope>test</scope>
         </dependency>
 
         <dependency>

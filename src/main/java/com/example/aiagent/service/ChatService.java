@@ -3,6 +3,8 @@ package com.example.aiagent.service;
 import com.example.aiagent.config.ChatModelProperties;
 import com.example.aiagent.dto.ChatResponse;
 import com.example.aiagent.model.ChatMessage;
+import com.example.aiagent.token.TokenBudgetManager;
+import com.example.aiagent.token.TokenBudgetSnapshot;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
@@ -71,6 +73,8 @@ public class ChatService {
      * 2. 把模型返回的 JSON 字符串解析成 JsonNode。
      */
     private final ObjectMapper objectMapper;
+    /** 普通手写聊天不经过 Spring AI Advisor，因此在 Service 内显式做输入预算预检与 usage 记录。 */
+    private final TokenBudgetManager tokenBudgetManager;
 
     /**
      * 专门用于流式聊天的线程池。
@@ -97,7 +101,7 @@ public class ChatService {
      */
     public ChatResponse chat(String conversationId, String userMessage) {
         if (!StringUtils.hasText(chatModelProperties.apiKey())) {
-            throw new IllegalStateException("请先配置环境变量 LLM_API_KEY，使用本地模型时可设置为 local");
+            throw new IllegalStateException("请先配置环境变量 LLM_CHAT_API_KEY，使用本地模型时可设置为 local");
         }
 
         String resolvedConversationId = conversationService.resolveConversationId(conversationId, userMessage);
@@ -115,6 +119,7 @@ public class ChatService {
         conversationService.addMessage(resolvedConversationId, "user", userMessage);
 
         List<Map<String, String>> messages = buildConversationMessages(resolvedConversationId);
+        TokenBudgetSnapshot budgetSnapshot = tokenBudgetManager.requireMapMessages("handwritten-chat", messages, 0);
         Map<String, Object> requestBody = buildChatRequestBody(messages, false);
 
         JsonNode response = restClient.post()
@@ -123,6 +128,8 @@ public class ChatService {
                 .body(requestBody)
                 .retrieve()
                 .body(JsonNode.class);
+
+        tokenBudgetManager.recordOpenAiCompatibleUsage("handwritten-chat", response, budgetSnapshot);
 
         JsonNode content = response
                 .path("choices")
@@ -152,7 +159,7 @@ public class ChatService {
      */
     public SseEmitter streamChat(String conversationId, String userMessage) {
         if (!StringUtils.hasText(chatModelProperties.apiKey())) {
-            throw new IllegalStateException("请先配置环境变量 LLM_API_KEY，使用本地模型时可设置为 local");
+            throw new IllegalStateException("请先配置环境变量 LLM_CHAT_API_KEY，使用本地模型时可设置为 local");
         }
 
         String resolvedConversationId = conversationService.resolveConversationId(conversationId, userMessage);
@@ -210,7 +217,10 @@ public class ChatService {
      * Apifox 就可以自动合并消息片段，并按 Markdown 预览。
      */
     private String streamFromModel(String conversationId, SseEmitter emitter) throws Exception {
-        Map<String, Object> requestBody = buildChatRequestBody(buildConversationMessages(conversationId), true);
+        List<Map<String, String>> messages = buildConversationMessages(conversationId);
+        // 流式响应的 usage 是否返回取决于 Provider；先在请求前完成硬性输入预算预检。
+        tokenBudgetManager.requireMapMessages("handwritten-chat-stream", messages, 0);
+        Map<String, Object> requestBody = buildChatRequestBody(messages, true);
 
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(chatModelProperties.baseUrl() + "/chat/completions"))
@@ -275,12 +285,13 @@ public class ChatService {
      * assistant：模型历史回答。后面做多轮对话时会用到。
      */
     private Map<String, Object> buildChatRequestBody(List<Map<String, String>> messages, boolean stream) {
-        return Map.of(
-                "model", chatModelProperties.model(),
-                "temperature", chatModelProperties.temperature(),
-                "stream", stream,
-                "messages", messages
-        );
+        Map<String, Object> request = new java.util.LinkedHashMap<>();
+        request.put("model", chatModelProperties.model());
+        request.put("temperature", chatModelProperties.temperature());
+        request.put("max_tokens", chatModelProperties.maxOutputTokens());
+        request.put("stream", stream);
+        request.put("messages", messages);
+        return request;
     }
 
     /**

@@ -3,6 +3,7 @@ package com.example.aiagent.controller;
 import com.example.aiagent.dto.ChatRequest;
 import com.example.aiagent.dto.ChatResponse;
 import com.example.aiagent.service.ChatService;
+import com.example.aiagent.service.ToolCallingChatService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
@@ -36,6 +37,17 @@ public class ChatController {
      * Spring 看到这个构造方法后，会自动把 ChatService 注入进来。
      */
     private final ChatService chatService;
+
+    /**
+     * 工具调用聊天 Service。
+     *
+     * 这个字段由 Spring 自动注入。
+     * 只要 ToolCallingChatService 上有 @Service，
+     * Spring 启动时就会创建它的对象，然后传给 ChatController 构造方法。
+     *
+     * 当前 /api/chat/tools 接口会调用它。
+     */
+    private final ToolCallingChatService toolCallingChatService;
 
     /**
      * 普通聊天接口：等待大模型完整生成后，再一次性返回结果。
@@ -109,5 +121,53 @@ public class ChatController {
     @PostMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE + ";charset=UTF-8")
     public SseEmitter stream(@Valid @RequestBody ChatRequest request) {
         return chatService.streamChat(request.conversationId(), request.message());
+    }
+
+    /**
+     * 工具调用版聊天接口。
+     *
+     * 请求地址：
+     * POST http://localhost:8081/api/chat/tools
+     *
+     * 当前用于学习第三阶段 Tool Calling。
+     * 和普通 /api/chat 的区别：
+     * 1. 后端会把可用工具 schema 发给模型。
+     * 2. 模型可以返回 tool_calls，表示“我想调用某个工具”。
+     * 3. 后端执行真实 Java 工具。
+     * 4. 后端把工具结果再次发给模型。
+     * 5. 模型生成最终回答。
+     *
+     * 第一个工具是 getCurrentTime。
+     *
+     * 参数说明：
+     * @Valid：触发 ChatRequest 里的参数校验，例如 message 不能为空。
+     * @RequestBody：把 Apifox 请求体里的 JSON 转成 ChatRequest 对象。
+     * request.conversationId()：前端传入的会话 ID，第一次聊天可以不传。
+     * request.message()：用户本次输入，例如“现在几点？”。
+     *
+     * 方法调用链：
+     * Apifox
+     * -> ChatController.chatWithTools(...)
+     * -> ToolCallingChatService.chatWithTools(conversationId, message)
+     * -> 模型判断是否要调用工具
+     * -> ToolRegistry 执行真实 Java 工具
+     * -> 模型基于工具结果生成最终回答
+     */
+    @PostMapping(value = "/tools", produces = MediaType.APPLICATION_JSON_VALUE + ";charset=UTF-8")
+    public ChatResponse chatWithTools(@Valid @RequestBody ChatRequest request) {
+        // Controller 不直接写工具调用逻辑。
+        // 这里只负责把 HTTP 请求参数交给 Service。
+        //
+        // 参数 1：request.conversationId()
+        // - 类型：String
+        // - 可能为 null 或空字符串
+        // - 为空时，Service 会创建一个新会话
+        // - 不为空时，Service 会复用已有会话并读取历史消息
+        //
+        // 参数 2：request.message()
+        // - 类型：String
+        // - 来自 Apifox Body JSON 里的 message 字段
+        // - 已通过 @Valid 校验，正常情况下不会是空字符串
+        return toolCallingChatService.chatWithTools(request.conversationId(), request.message());
     }
 }

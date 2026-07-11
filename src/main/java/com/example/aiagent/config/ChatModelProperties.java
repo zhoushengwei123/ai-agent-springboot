@@ -19,7 +19,7 @@ import org.springframework.validation.annotation.Validated;
  *   chat:
  *     api-key: local
  *     base-url: http://127.0.0.1:8080/v1
- *     model: qwen3.5-9b-q8
+ *     model: Qwen3.6-27B-Q3_K_M.gguf
  *     temperature: 0.7
  *     prompt-name: java-ai-agent-learning-assistant
  *     prompt-version: v1.0.0
@@ -31,6 +31,7 @@ import org.springframework.validation.annotation.Validated;
  * base-url -> baseUrl
  * model -> model
  * temperature -> temperature
+ * max-output-tokens -> maxOutputTokens
  * prompt-name -> promptName
  * prompt-version -> promptVersion
  * system-prompt -> systemPrompt
@@ -84,6 +85,17 @@ public record ChatModelProperties(
         @DecimalMin(value = "0.0", message = "llm.chat.temperature 不能小于 0")
         @DecimalMax(value = "2.0", message = "llm.chat.temperature 不能大于 2")
         Double temperature,
+
+        /**
+         * 单次聊天请求允许生成的最大输出 Token。
+         *
+         * <p>它控制的是回答/推理阶段的上限，不控制输入历史、RAG 资料或 Tool Schema。
+         * 输入侧由 {@link TokenBudgetProperties} 管理；两者必须同时存在，才能避免“输入塞爆”
+         * 和“模型无限长输出”这两类成本问题。</p>
+         */
+        @NotNull(message = "llm.chat.max-output-tokens 不能为空")
+        @DecimalMin(value = "128", message = "llm.chat.max-output-tokens 不能小于 128")
+        Integer maxOutputTokens,
 
         /**
          * Prompt 名称。

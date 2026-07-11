@@ -2,6 +2,8 @@ package com.example.aiagent.service;
 
 import com.example.aiagent.config.ChatModelProperties;
 import com.example.aiagent.dto.IntentAnalysisResponse;
+import com.example.aiagent.token.TokenBudgetManager;
+import com.example.aiagent.token.TokenBudgetSnapshot;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
@@ -51,6 +53,11 @@ public class StructuredOutputService {
     private final ChatModelProperties chatModelProperties;
     private final RestClient.Builder restClientBuilder;
     private final ObjectMapper objectMapper;
+    /**
+     * 结构化输出走手写 HTTP 请求，必须主动复用 Token Budget；
+     * 否则“JSON 修复重试”会在高并发下悄悄扩大模型成本。
+     */
+    private final TokenBudgetManager tokenBudgetManager;
 
     /**
      * 识别用户意图，并返回固定 JSON 结构。
@@ -105,7 +112,7 @@ public class StructuredOutputService {
      */
     private String callModel(List<Map<String, String>> messages, double temperature, boolean jsonMode) {
         if (!StringUtils.hasText(chatModelProperties.apiKey())) {
-            throw new IllegalStateException("请先配置环境变量 LLM_API_KEY，使用本地模型时可设置为 local");
+            throw new IllegalStateException("请先配置环境变量 LLM_CHAT_API_KEY，使用本地模型时可设置为 local");
         }
 
         RestClient restClient = restClientBuilder
@@ -114,11 +121,14 @@ public class StructuredOutputService {
                 .defaultHeader("Content-Type", MediaType.APPLICATION_JSON_VALUE)
                 .build();
 
+        // 每次（包括 JSON 修复重试）都独立预检：第二次调用的输入和第一次不同，不能复用旧估算。
+        TokenBudgetSnapshot snapshot = tokenBudgetManager.requireMapMessages("structured-output", messages, 0);
         Map<String, Object> requestBody;
         if (jsonMode) {
             requestBody = Map.of(
                     "model", chatModelProperties.model(),
                     "temperature", temperature,
+                    "max_tokens", chatModelProperties.maxOutputTokens(),
                     "response_format", Map.of("type", "json_object"),
                     "messages", messages
             );
@@ -126,6 +136,7 @@ public class StructuredOutputService {
             requestBody = Map.of(
                     "model", chatModelProperties.model(),
                     "temperature", temperature,
+                    "max_tokens", chatModelProperties.maxOutputTokens(),
                     "messages", messages
             );
         }
@@ -135,6 +146,8 @@ public class StructuredOutputService {
                 .body(requestBody)
                 .retrieve()
                 .body(JsonNode.class);
+
+        tokenBudgetManager.recordOpenAiCompatibleUsage("structured-output", response, snapshot);
 
         String content = response
                 .path("choices")

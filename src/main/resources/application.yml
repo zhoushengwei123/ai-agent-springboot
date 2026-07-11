@@ -20,13 +20,483 @@ logging:
   level:
     root: INFO
     com.example.aiagent: DEBUG
+    # pgvector/halfvec 写入时参数是 4000 维向量，DEBUG 会把整条向量打进日志。
+    # 这里单独把 Mapper 降到 INFO，避免导入接口测试时日志被向量参数刷屏。
+    com.example.aiagent.pgmapper: INFO
 
 spring:
+  # 文件上传配置（第五阶段步骤 2：知识库文档上传）
+  # Spring Boot 默认单个文件最大 1MB，企业文档通常几 MB 到几十 MB
+  servlet:
+    multipart:
+      max-file-size: 50MB        # 单个文件最大 50MB
+      max-request-size: 60MB     # 整个请求最大 60MB（包含多个文件时）
+      enabled: true
+  # ============================================================
+  # Jackson 配置（第 0.5 阶段：Boot 4 过渡期）
+  # ============================================================
+  # Boot 4 默认切到 Jackson 3（tools.jackson.* 包）。本项目有 33 个文件、
+  # 72 处 com.fasterxml.jackson 的 import，第 0.5 阶段不一次性迁移。
+  # 设 use-jackson2-defaults=true + 引入 spring-boot-jackson2 依赖，
+  # 让现有 ObjectMapper / JsonNode 代码零改动继续跑（双 Jackson 并存）。
+  # Jackson 2→3 迁移留作后续独立小步，不属于本阶段范围。
+  jackson:
+    use-jackson2-defaults: true
+  # ============================================================
+  # Spring AI 2.0 配置（第 0.5 阶段：框架基座接入，暂不写业务代码）
+  # ============================================================
+  # 这是本阶段的核心配置。和下面 llm.chat.*（手写版 RestClient 用的）并存：
+  #   - llm.chat.*           → 手写版 ChatService / AgentExecutor 直接调 OpenAI HTTP
+  #   - spring.ai.openai.*   → Spring AI 2.0 的 ChatClient / ChatModel 自动装配读这里
+  # 双轨并存：手写版永不删（对照基准），Spring AI 版逐步迁到 springai/ 子包（第 1 阶段起）。
+  #
+  # 为什么两套配的是同一个模型：
+  #   无论是本地 llama.cpp，还是智谱 GLM 这类官方 OpenAI-compatible 端点，
+  #   Spring AI 的 OpenAiChatModel 都是按 OpenAI 协议调用，所以这里直接复用 llm.chat.*。
+  ai:
+    openai:
+      # Spring AI 这套配置不再单独维护，直接镜像 llm.chat.*，避免手写版和 Spring AI 版切模型时改两处。
+      api-key: ${llm.chat.api-key}
+      # GLM 官方 OpenAI-compatible 端点：
+      #   https://open.bigmodel.cn/api/paas/v4
+      # 本地 llama.cpp 仍可继续用：
+      #   http://127.0.0.1:8080/v1
+      base-url: ${llm.chat.base-url}
+      chat:
+        options:
+          # 手写版和 Spring AI 版统一复用同一个 chat 模型名。
+          model: ${llm.chat.model}
+          # temperature 复用手写版的低温度（0.1），保证输出稳定。
+          temperature: 0.1
+          # 所有 Spring AI ChatClient 的默认输出硬上限；手写 OpenAI-compatible 链路也复用 llm.chat 配置。
+          # 这不是 Context Window；输入预算由 llm.token-budget 单独控制。
+          max-tokens: ${llm.chat.max-output-tokens}
+  # ============================================================
+  # Kafka 配置（阶段 K：长期记忆 embedding 投递链路）
+  # ============================================================
+  # 这里只配 Spring Kafka 自动装配读的标准字段（bootstrap-servers + producer/consumer 通用项）。
+  # Producer/Consumer 的 Factory Bean 由 MemoryKafkaConfig 显式覆盖，
+  # 那里会读 customer.memory.kafka.* 业务参数（topic、retry、partition 等）。
+  #
+  # ⚠️ 重要：这是【学习项目本地配置】，生产部署要：
+  #   1. bootstrap-servers 改成多 broker 集群地址（逗号分隔）
+  #   2. security.protocol 加 SASL_SSL（VPC 外访问）
+  #   3. producer 的 acks 保持 all，replication 由 broker 端保证（本地单节点 replication=1）
+  kafka:
+    # 指向 docker-compose-kafka.yml 暴露的 ai-kafka 容器（PLAINTEXT listener 9092）。
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:127.0.0.1:9092}
+    producer:
+      # 序列化器：用 Spring Kafka 提供的 JsonSerializer，让 record/class 直接序列化。
+      # 业务侧 kafkaTemplate.send(topic, key, payload) 的 payload 自动走它。
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      # acks=all：leader 写入 + 所有 ISR 副本确认才算成功。
+      # 本地单节点（replication=1）下退化为"leader 写入即可"，但语义保持，生产切多副本不用改代码。
+      acks: all
+      # 幂等 producer：防止 Polling Publisher 重试时同一条消息发两次。
+      # Kafka 4.x 默认开启，但显式声明便于教学和未来切换。
+      properties:
+        enable.idempotence: true
+        # delivery.timeout.ms：从 send 到收到 ack 的总超时。超过则 KafkaTemplate 抛异常，
+        # Polling Publisher 不会 markPublished，下个周期重试。给 2 分钟（默认 2 分钟）。
+        delivery.timeout.ms: 120000
+        # request.timeout.ms：单次请求 ack 超时。比 delivery 小。
+        request.timeout.ms: 30000
+    consumer:
+      # 消费组：客服长期记忆 embedding worker。多实例共享同一 group.id 做负载均衡。
+      group-id: cs-memory-embedding-worker
+      # 没有 offset 时从头消费（学习阶段用 earliest 保证不丢消息；
+      # 生产如果只关心新消息可改 latest，但 outbox 表已经兜底，用 earliest 更安全）。
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      # 反序列化器：JsonDeserializer 需要信任包，否则会拒绝反序列化（防 RCE 攻击）。
+      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+      properties:
+        # 信任 Spring Kafka 反序列化的包。本项目 payload 是 com.example.aiagent.customer.memory.messaging.dto。
+        spring.json.trusted.packages: "com.example.aiagent.*"
+    listener:
+      # ack 模式：consumer 处理完（EmbeddingService + upsert + 状态推进全部成功）才 commit offset。
+      # 不用 auto（每 poll 自动 commit）——会"消息标记已消费但向量没落库"。
+      # 不用 record（每条后 commit）——和 manual_immediate 在单线程下等价，但 manual 更显式可控。
+      ack-mode: manual_immediate
+      # 并发度：embedding worker 单线程足够（本地 llama.cpp embedding 是 CPU/IO 重负载，并发反而抢资源）。
+      # 生产可改成 3（= topic partition 数），让多消费者分担 partition。
+      concurrency: 1
+  # ============================================================
+  # Redis 配置（阶段：query-rewrite 引入，作 L2 分布式缓存）
+  # ------------------------------------------------------------
+  # 用途：Query 改写结果的分布式缓存，多实例同步。
+  # 如果本地没启 Redis，QueryRewriteCache 内部会 try-catch 降级到 L1 only，
+  # 不会阻塞主链路（fail-open 是改写模块的硬约定）。
+  # 本地起 Redis：docker run -d -p 6379:6379 redis:7
+  # ============================================================
+  data:
+    redis:
+      host: ${LLM_REDIS_HOST:127.0.0.1}
+      port: ${LLM_REDIS_PORT:6379}
+      # 连接超时（ms）。改写是检索前置，不能让 Redis 连接慢拖垮整条链路。
+      timeout: 500ms
+      # Lettuce 连接池。改写是高频读，单连接会成为瓶颈。
+      lettuce:
+        pool:
+          max-active: 8
+          max-idle: 4
+          min-idle: 0
   datasource:
-    url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3306}/${MYSQL_DATABASE:ai_agent}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
-    driver-class-name: com.mysql.cj.jdbc.Driver
-    username: ${MYSQL_USERNAME:root}
-    password: ${MYSQL_PASSWORD:}
+    # ============================================================
+    # 主数据源：PostgreSQL + pgvector（第五阶段：单一数据库）
+    # ============================================================
+    # 历史变更：
+    #   第四阶段前：用腾讯云 MySQL 存业务数据
+    #   第五阶段初：尝试 MySQL + PostgreSQL 多数据源（教学目的）
+    #   现在切换：统一到 PostgreSQL（一个数据库搞定业务 + 向量）
+    #
+    # 为什么不用多数据源：
+    #   - 多数据源的事务管理、包扫描、跨库 JOIN 都很麻烦
+    #   - 企业实际 99% 用单一数据库（PG + pgvector 既能存业务又支持向量）
+    #   - 中小规模（百万级）PG 完全够用
+    url: jdbc:postgresql://localhost:5432/ai_agent
+    driver-class-name: org.postgresql.Driver
+    username: aiagent
+    password: aiagent123
+    # ============================================================
+    # HikariCP 连接池配置
+    # ============================================================
+    # 即使是本地 PG，也建议保留这些配置，防止长时间空闲后断连。
+    hikari:
+      # 连接最大存活时间（默认 30 分钟）。缩短到 2 分钟，主动回收。
+      max-lifetime: 120000
+      # 空闲连接保活间隔（HikariCP 4.0+ 新功能，每 30 秒 ping 一下）
+      keepalive-time: 30000
+      # 连接获取超时（默认 30 秒）
+      connection-timeout: 30000
+      # 借出连接时校验 SQL（PG 用 SELECT 1）
+      connection-test-query: SELECT 1
+      # 连接池最小空闲连接数
+      minimum-idle: 2
+      # 连接池最大连接数
+      maximum-pool-size: 10
+
+# 知识库管理配置（第五阶段步骤 2）
+knowledge:
+  # 原始文件存储目录（学习阶段用本地磁盘）
+  # 生产环境换成对象存储（MinIO / 阿里云 OSS / AWS S3）
+  upload-dir: ./data/uploads
+  # 单个文件最大大小（字节）：50MB
+  max-file-size: 52428800
+  # ============================================================
+  # 文档切分配置（步骤 3：智能切分）
+  # ============================================================
+  split:
+    # 每个 chunk 的目标最大字符数
+    # 经验值 300-500 字（中文场景的最佳平衡点）
+    # 太小会丢失上下文，太大会稀释语义
+    chunk-size: 400
+    # 相邻 chunk 的重叠字符数（防止关键信息被切断）
+    # 经验值 = chunk_size 的 10%-20%
+    chunk-overlap: 60
+
+internal-api:
+  base-url: http://127.0.0.1:${server.port}
+
+# ============================================================
+# 客服产品化 RAG 配置（阶段 3 增强）
+# ============================================================
+# 这一组配置只服务 /api/v1/cs/rag 和未来 /api/v1/cs/agent/chat，
+# 不影响旧学习阶段的 llm.rag 配置。
+customer:
+  agent:
+    eval:
+      cost:
+        # 评估看板成本估算开关。当前 chatWithGraph 没有统一拿到供应商 usage，
+        # 所以先用字符数估 token，再按这里的单价估人民币成本。
+        # 生产环境请用当前模型供应商价格覆盖这两个环境变量；估算值只做趋势监控，不做财务结算。
+        enabled: ${AGENT_EVAL_COST_ENABLED:true}
+        input-token-price-per-1k-cny: ${AGENT_EVAL_INPUT_TOKEN_PRICE_PER_1K_CNY:0.001}
+        output-token-price-per-1k-cny: ${AGENT_EVAL_OUTPUT_TOKEN_PRICE_PER_1K_CNY:0.002}
+  # ============================================================
+  # 客服意图识别配置（阶段 12.5：规则优先 + LLM 语义补充）
+  # ============================================================
+  # 这组配置服务 customer.intent 包：
+  #   RuleBasedIntentRouter  —— 第一层硬规则
+  #   LlmIntentRouter        —— 第二层 Structured Output 语义分类
+  #   HybridIntentRouter     —— 决定什么时候信规则、什么时候调 LLM
+  #
+  # 设计目标不是“所有消息都丢给模型”，而是：
+  #   1. 高频硬规则先兜住，保证可解释和低延迟；
+  #   2. UNKNOWN / 弱命中 / 多规则冲突时，再让 LLM 补语义；
+  #   3. 即使 LLM 失败，也能安全回退到规则结果。
+  intent:
+    # 总开关：false 时整个系统退回旧版纯规则意图识别，便于 A/B 对比和故障降级。
+    llm-enabled: true
+    # 规则结果直通阈值：达到这个 confidence，且没有冲突/泛化词时，Hybrid 直接接受规则结果。
+    rule-direct-accept-confidence: 0.88
+    # 多规则冲突判断：第一名和第二名关键词命中数差值 <= 1，就认为领先不明显，继续调 LLM。
+    rule-ambiguity-keyword-gap: 1
+    # LLM 结构化分类的关键词返回上限。
+    max-keywords: 5
+    # LLM 分类温度：意图识别是判定任务，不需要高随机性。
+    llm-temperature: 0.1
+    # Provider Native Structured Output 默认关闭。
+    # 原因：本地 OpenAI 兼容服务未必完整支持 schema 参数；先依赖 validateSchema() 更稳。
+    use-provider-structured-output: false
+    # 这些意图即使规则命中，也默认继续走 LLM。
+    # UNKNOWN：规则承认没看懂；
+    # POLICY_CONSULT / PROACTIVE_NOTICE：常被“材料/流程/通知/异常”等泛化词弱命中。
+    force-llm-intents:
+      - UNKNOWN
+      - POLICY_CONSULT
+      - PROACTIVE_NOTICE
+    # 单个泛化词命中时，Hybrid 不直接信规则。
+    generic-ambiguous-keywords:
+      - 材料
+      - 流程
+      - 资格
+      - 办理
+      - 通知
+      - 异常
+    # ============================================================
+    # 训练意图分类模型接入配置（Intent Classifier v0.3）
+    # ============================================================
+    # mode:
+    #   HYBRID = 保持原规则 + LLM 双路链路，不调用本地分类模型（默认，保证兼容）
+    #   MODEL  = 训练模型作为主决策；模型异常/低置信会回退 HYBRID
+    #   SHADOW = HYBRID 仍作为真实决策，同时旁路调用模型并把结果写进 explanation
+    #
+    # 本地启动 Python 推理服务：
+    #   D:\anaconda3\envs\maple\python.exe scripts\intent\intent_inference_service.py --model-dir models\intent\intent-cls-v0.3-bert-gpu --port 18081
+    model:
+      mode: ${CUSTOMER_INTENT_MODEL_MODE:MODEL}
+      base-url: ${CUSTOMER_INTENT_MODEL_BASE_URL:http://127.0.0.1:18081}
+      predict-path: /api/v1/intent/predict
+      connect-timeout: 500ms
+      read-timeout: 1500ms
+      min-confidence: 0.55
+      max-score-items: 5
+  rag:
+    importing:
+      # import-text 导入时的单个 chunk 最大字符数。
+      # 本地 llama.cpp embedding 物理 batch 较小，长 chunk 会报
+      # "input is too large to process. increase the physical batch size"。
+      # 这里把售后政策切得更细，保证导入稳定，也让每个 chunk 只承载一个明确政策点。
+      chunk-max-chars: 220
+    elasticsearch:
+      # enabled=true：启用 Elasticsearch + IK 中文关键词召回。
+      # 如果本地暂时没有启动 ES，可以改成 false；RAG 会退化为 pgvector 向量召回。
+      enabled: true
+      # 本地 Docker 暴露的 ES 地址。
+      base-url: http://127.0.0.1:9200
+      # 客服知识库 chunk 索引名，带 v1 是为了后续 mapping 升级可以平滑切 v2。
+      index-name: cs_knowledge_chunk_v1
+      # ES 关键词候选数：先召回这么多，再进入 RRF 融合。
+      keyword-candidates: 80
+      # ES 是可降级组件，超时不能太长，否则会拖慢整个 rag/chat。
+      timeout-ms: 3000
+    retrieval:
+      # pgvector 向量候选数：先召回这么多，再和 ES 候选做 RRF。
+      vector-candidates: 80
+      # RRF 后保留多少个候选进入后续 Rerank。
+      rrf-candidates: 50
+      # 进入 Rerank 的候选上限，避免 LLM-as-judge/TEI 成本过高。
+      rerank-candidates: 30
+      # RRF 平滑常量，搜索系统常用默认值 60。
+      rrf-k: 60
+      # 向量召回权重。
+      vector-weight: 1.0
+      # 关键词召回权重。中文编号/政策词场景略微提高关键词权重。
+      keyword-weight: 1.15
+      # 注入 ChatClient 的知识库上下文最大字符数。
+      max-context-chars: 4500
+    # ============================================================
+    # Query 改写配置（阶段：query-rewrite）
+    # ------------------------------------------------------------
+    # 作用：在 memory_load 之后、context_load 之前，新增 query_rewrite 图节点。
+    #       对 state.userMessage（用户原句）按特征路由改写：
+    #         - SKIP        → 规范问句或含业务编号，直接原样透传
+    #         - REWRITE     → 口语化→书面语（如"退货的钱多久到" → "退款到账时效"）
+    #         - DECOMPRESS  → 含指代词（"它""那个"）→ 用会话历史消解
+    #         - DECOMPOSE   → 多意图（"退货+开发票"）→ 拆成多个独立 query
+    #       改写后通过 buildToolUserPrompt 注入 prompt，引导模型调 searchCustomerKnowledge 时用改写后的 query。
+    #
+    # 关键设计：
+    #   - 决策门纯规则不调 LLM（<0.1ms），只有 REWRITE/DECOMPRESS/DECOMPOSE 才调 Flash 小模型
+    #   - Flash 小模型复用现有 GLM key（同一 api-key/base-url），只通过 model 字段切换到 glm-4.5-flash
+    #   - thinking.type=disabled 关闭 GLM 思考模式（改写是轻量任务，思考会浪费 token 和延迟）
+    #   - fail-open 三防线：超时 1.5s + 异常 catch + 熔断器（50% 失败率开 30s）
+    #   - 两级缓存：L1 Caffeine（本地） + L2 Redis（分布式）
+    # ============================================================
+    query-rewrite:
+      # 总开关。false 时 query_rewrite 节点直接透传原句（等价于改写功能下线，图仍正常执行）。
+      enabled: true
+      # Flash 小模型配置。复用现有 GLM key（环境变量 fallback 到 llm.chat.*）。
+      base-url: ${LLM_REWRITE_BASE_URL:${LLM_CHAT_BASE_URL:http://127.0.0.1:8080/v1}}
+      api-key: ${LLM_REWRITE_API_KEY:${LLM_CHAT_API_KEY:local}}
+      # glm-4.5-flash：智谱 Flash 小模型，延迟低、成本极低，专门给改写这种轻量任务用。
+      # 如果接本地 llama.cpp，把环境变量 LLM_REWRITE_MODEL 设成对应的轻量模型名。
+      model: ${LLM_REWRITE_MODEL:glm-4.5-flash}
+      # 0.0：确定性改写。同一 query 每次结果相同，配合缓存可复现、可排查。
+      temperature: 0.0
+      # 生产改为按策略分档：普通改写很短，但指代消解带历史、多意图拆分最多 3 个子问题，64 容易截断。
+      rewrite-max-tokens: 128
+      decompress-max-tokens: 192
+      decompose-max-tokens: 256
+      # 1500ms：改写是检索前置，不能吃掉检索的延迟预算（客服 P95 < 3s）。
+      timeout-ms: 1500
+      # 决策门规则参数
+      min-length: 4
+      max-length: 200
+      # 命中即跳过改写的业务编号正则（订单号、长数字串、电话等）。
+      # 编号必须原样透传给检索/SQL，改写无意义且可能截断。
+      pass-through-regex:
+        - "\\bRO-\\d{6}\\b"
+        - "\\d{10,}"
+      # 两级缓存
+      cache:
+        enabled: true
+        # L1 Caffeine 本地缓存。热门 query（退货政策、怎么退款）重复率极高，本地命中 0 延迟。
+        l1-max-size: 50000
+        l1-ttl-hours: 24
+        # L2 Redis 分布式缓存。多实例同步。
+        l2-ttl-hours: 24
+      # Resilience4j 熔断器：LLM 持续不可用时跳过改写（fail-open）。
+      circuit-breaker:
+        # 50% 失败率触发熔断
+        failure-rate-threshold: 50
+        # 滑动窗口大小（最近 20 次请求统计失败率）
+        sliding-window-size: 20
+        # 熔断打开后 30 秒后尝试半开恢复
+        wait-duration-in-open-state-seconds: 30
+  # ============================================================
+  # 这一组配置只服务 customer.memory 混合召回的"综合排序"和"选择性 embedding 阈值"，
+  # 不影响 RAG（RAG 的检索参数在上面 customer.rag.retrieval）。
+  #
+  # 为什么外化：阶段 I 的核心交付是"可调参 + 可对比"的 Eval 闭环。
+  # 权重写死在代码里 → 每次调参都要改代码 + 重新编译，无法做 A/B 对比。
+  # 外化后 → 改 yml + 重启即可跑新一轮 Eval，两次 run 的 cs_memory_eval_run 直接对比。
+  memory:
+    recall:
+      # finalScore = semantic*w1 + importance*w2 + recency*w3 + sourceTrust*w4
+      # 默认值取自 memory-enterprise-hardening-roadmap.md §7.3 推荐公式。
+      # 四个权重建议总和≈1.0（calculator 内部会归一化，不强制），让 finalScore 落在 [0,1]。
+      semantic-weight: 0.45      # 语义相似度权重（最高，召回的第一相关性信号）
+      importance-weight: 0.25    # 事件重要度权重（让 BUSINESS_ACTION 等高价值事件优先）
+      recency-weight: 0.15       # 时间新近度权重（近期事件更相关，但非主导）
+      source-trust-weight: 0.15  # 来源可信度权重（业务系统确认 > 工具结果 > 风控/工单）
+      # recency 指数衰减半衰期（小时）。recencyScore = exp(-Δt/halfLife)。
+      # 720h = 30 天：刚写入=1.0，30 天前=0.5，60 天前=0.25。
+      # 客服场景合理范围：168h(7天) ~ 2160h(90天)。
+      recency-half-life-hours: 720
+      # source_type → 可信度分映射。未命中的 source_type 在 calculator 里默认给 0.5。
+      # 增删 source_type 不用改代码，只改这里。
+      source-trust:
+        BUSINESS_ACTION: 1.0     # 业务系统确认的硬事实（confidence=1.0）
+        TOOL_RESULT: 0.95        # 工具调用的产物
+        TICKET: 0.9              # 工单系统产物
+        RISK_EVENT: 0.9          # 风控系统产物
+      # 选择性 embedding 阈值（计划书 §8.6.1）：importance ≥ 该值才生成 embedding。
+      # 原先是 CustomerAgentEventMemoryService 里的常量，搬到 properties 支持调参实验。
+      embedding-threshold: 0.4
+    # ============================================================
+    # 客服长期记忆 Kafka 配置（阶段 K：投递链路升级）
+    # ============================================================
+    # 这一组配置只服务 customer.memory 的 embedding 投递链路，
+    # 对应 MemoryKafkaProperties + MemoryKafkaConfig + Polling Publisher + Listener。
+    # 和上面 spring.kafka.* 的区别：
+    #   - spring.kafka.*       → Spring Kafka 自动装配的标准字段（连接、序列化器等通用配置）
+    #   - customer.memory.kafka → 本项目业务自定义字段（topic 名、retry 参数、调度参数）
+    # ⚠️ 缩进坑（写代码踩过）：kafka 必须和 recall 同级（都在 memory 下，4 空格缩进）。
+    # 第一版写成 2 空格，被解析成 customer.kafka（在 customer 下，不在 memory 下），
+    # 导致 MemoryKafkaProperties(prefix=customer.memory.kafka) 绑定时 topic/dltTopic 全是 null。
+    kafka:
+      # ---------- Topic 配置 ----------
+      # 主 topic：投递 embedding 任务。partition 数 1（本地单 broker 不需要更多）。
+      # 生产改 3-6 个 partition 提升并发（每个 partition 一个 consumer）。
+      topic: cs-memory-embedding
+      dlt-topic: cs-memory-embedding-dlt
+      partitions: 1
+      replicas: 1               # ⚠️ 本地单 broker 必须 1；生产改 3
+      # ---------- Polling Publisher 调度配置 ----------
+      publisher:
+        # 扫 outbox 表的周期（毫秒）。10s 平衡"投递延迟"和"DB 压力"。
+        # 生产可调到 2-5s（更高频）；学习阶段 10s 足够看清楚链路。
+        fixed-delay-ms: 10000
+        # 单次扫描最多投递多少条。100 是经验值，防止 publisher 任务堆积时一次发太多。
+        batch-size: 100
+        # 初始延迟（毫秒）。给应用启动留 15s，避免 broker 还没 ready 就尝试连接。
+        initial-delay-ms: 15000
+      # ---------- Consumer 重试配置（对齐阶段 H 原语义）----------
+      # max-attempts=6：尝试 1 次 + 重试 5 次，等于原 H 的 retryCount<=5（maxRetries=5）。
+      # interval=60000（1 分钟初始退避），multiplier=2.0（指数退避 1/2/4/8/16 分钟），
+      # max-interval=3600000（60 分钟上限）。这套参数和 MemoryEmbeddingOutboxService.backoffMinutes 完全等价。
+      consumer:
+        max-attempts: 6
+        back-off-interval-ms: 60000
+        back-off-multiplier: 2.0
+        back-off-max-interval-ms: 3600000
+
+# ============================================================
+# MCP 配置（第七阶段：Model Context Protocol Server）
+# ============================================================
+# MCP = 工具调用的"USB 标准接口"。把我们的工具标准化暴露，让任何 MCP 客户端
+# （Claude Desktop / Cursor / MCP Inspector）都能调用，不用为每个客户端单独对接。
+#
+# 传输方式：Streamable HTTP（MCP 2025-06-18 当前标准，旧的 HTTP+SSE 已废弃）。
+#   单端点 POST /mcp，响应直接 application/json（学习阶段不上 SSE 流式）。
+mcp:
+  # 单端点路径（规范建议 /mcp）
+  endpoint: /mcp
+  # 协议版本（2025-06-18 是当前正式版）
+  protocol-version: "2025-06-18"
+  # 服务端元信息（initialize 响应里返回给客户端）
+  server-name: "ai-agent-learning-mcp-server"
+  server-version: "1.0.0"
+  # Resources 原语读取的本地资源目录（步骤 2）
+  resource-dir: ./data/mcp-resources
+  # CORS 配置（让浏览器版 MCP Inspector 能跨域连接 /mcp）
+  # 学习阶段：true（放开，方便联调）
+  # 生产环境：false + 配 allowed-origins 白名单（符合 MCP 规范的 Origin 校验要求）
+  cors-enabled: true
+  allowed-origins: []
+  # ============================================================
+  # MCP Client 配置（步骤 4：作为 Client 连接外部 MCP Server）
+  # ============================================================
+  # 我们的应用既当 Server（暴露工具），又当 Client（消费别人工具）。
+  # servers 配置要连哪些 Server，启动时自动握手 + 拉工具。
+  client:
+    servers:
+      # 演示用：连我们自己 step1 写的 Server，验证"自连自"
+      - name: local-server
+        url: http://127.0.0.1:${server.port}/mcp
+        enabled: true
+
+# ============================================================
+# Agent 配置（第六阶段步骤 1：ReAct 工作流）
+# ============================================================
+# Agent = 带循环的 Tool Calling。和 /api/chat/tools 的区别：
+#   /api/chat/tools  固定两轮，最多调一次工具就收尾
+#   /api/agent/chat  ReAct 循环，能多步推理直到任务完成（或被 max-iterations 截断）
+#
+# 这两个配置项是 Agent 的"刹车"——没有它们 Agent 会失控：
+#   max-iterations            防死循环、防发散、防 token 爆炸
+#   allow-action-tool-in-loop 防止循环里自动执行动作型工具（默认 false，强制人工确认）
+agent:
+  # 最大循环次数。经验值：
+  #   6-8   单步任务足够（查状态、发通知）
+  #   10-15 复杂任务（写代码、跑数据分析）
+  #   学习阶段默认 8，覆盖所有 demo
+  max-iterations: 3
+  # 是否允许循环里直接执行动作型工具。
+  # false（推荐）= 触发动作型工具 → 创建 pending_action → 立即停止循环 → 等用户确认
+  # true          = 循环里直接执行（有副作用，不推荐学习阶段开启）
+  # "确认后恢复循环"的能力留到步骤 2，本步骤先做"拦截即停止"
+  allow-action-tool-in-loop: false
+  # ============================================================
+  # 滑动窗口大小（步骤 2 新增）
+  # ============================================================
+  # messages 累积到一定程度后只保留最近 K 轮，更早的成对丢弃，防 token 爆炸。
+  # system prompt 和原始 user 永远保留。
+  # 经验值：2-3 最省 / 4-6 平衡（推荐）/ 8+ 接近不压缩
+  keep-last-turns: 4
 
 mybatis-plus:
   configuration:
@@ -38,10 +508,17 @@ mybatis-plus:
 
 llm:
   chat:
-    api-key: ${LLM_API_KEY:local}
-    base-url: ${LLM_BASE_URL:http://127.0.0.1:8080/v1}
-    model: ${LLM_MODEL:qwen3.5-9b-q8}
+    # 推荐做法：不要把真实 key 写进仓库，走环境变量覆盖。
+    # 例如接 GLM：
+    #   LLM_CHAT_API_KEY=你的_key
+    #   LLM_CHAT_BASE_URL=https://open.bigmodel.cn/api/paas/v4
+    #   LLM_CHAT_MODEL=glm-5.2
+    api-key: ${LLM_CHAT_API_KEY:local}
+    base-url: ${LLM_CHAT_BASE_URL:http://127.0.0.1:8080/v1}
+    model: ${LLM_CHAT_MODEL:Qwen3.6-27B-Q3_K_M.gguf}
     temperature: 0.1
+    # 普通 Chat / RAG / Agent 的单次输出上限。GLM-5.2 虽支持超长输出，但客服/工具链路不应默认消耗。
+    max-output-tokens: ${LLM_CHAT_MAX_OUTPUT_TOKENS:2048}
     prompt-name: java-ai-agent-learning-assistant
     prompt-version: v1.0.0
     system-prompt: |
@@ -52,3 +529,120 @@ llm:
       3. 如果用户问 Java、Spring Boot、AI Agent、RAG、MCP 相关问题，请给出可执行示例。
       4. 如果不确定，请明确说明不确定，不要编造。
       5. 如果用户要求代码，请优先给 Java / Spring Boot 示例。
+  # ============================================================
+  # Token Budget（生产级成本与上下文治理）
+  # ============================================================
+  # GLM-5.2 的 1M 是模型物理窗口，不是业务可随意使用的额度。
+  # 单次请求按 16K 输入 + 2K 输出预留治理；Agent Run 另有 30K 累计预算。
+  token-budget:
+    enabled: ${LLM_TOKEN_BUDGET_ENABLED:true}
+    model-context-window-tokens: ${LLM_MODEL_CONTEXT_WINDOW_TOKENS:1000000}
+    max-input-tokens: ${LLM_MAX_INPUT_TOKENS:16000}
+    reserved-output-tokens: ${LLM_RESERVED_OUTPUT_TOKENS:2048}
+    safety-margin-tokens: ${LLM_TOKEN_SAFETY_MARGIN_TOKENS:1024}
+    tool-schema-reserve-per-tool: ${LLM_TOOL_SCHEMA_RESERVE_PER_TOOL:160}
+    max-agent-run-tokens: ${LLM_MAX_AGENT_RUN_TOKENS:30000}
+    estimate-safety-ratio: ${LLM_TOKEN_ESTIMATE_SAFETY_RATIO:1.15}
+  # RAG 检索相关配置
+  rag:
+    # 向量检索的相似度阈值。
+    #
+    # 背景：中文 Embedding 模型有个特性——即使完全无关的两句话，
+    #       余弦相似度也常常在 50%~70% 之间（因为中文语义空间的"基础接近度"）。
+    #       所以 0.4 这种宽松阈值几乎挡不住任何东西，导致"当兵有什么好处"
+    #       这种无关问题也能检索到资料，模型还以为找到了相关内容。
+    #
+    # 建议值：
+    #   0.65 ~ 0.75  比较严格的阈值，能挡住大部分无关问题（推荐）
+    #   0.4  ~ 0.55  宽松阈值，召回多但容易混入无关内容（学习用）
+    #
+    # 实测数据（Qwen3.6-27B-Q3_K_M 模型 + 当前知识库）：
+    #   "年假有几天"     → 最高 73.46%（强相关）
+    #   "当兵有什么好处"  → 最高 69.04%（假阳性，应该被挡）
+    #   "Java HashMap"   → 最高 37.35%（真无关）
+    #
+    # 所以 0.7 左右是个合理的折中——挡掉"当兵"，放过"年假"。
+    min-similarity: 0.7
+    # ============================================================
+    # pgvector HNSW 检索参数（步骤 4 新增）
+    # ============================================================
+    # HNSW 召回候选数：先召回这么多，再在 Java 层按 min-similarity 过滤，取 topK。
+    # 为什么不在 SQL 里直接 WHERE similarity >= 阈值：
+    #   那样会让 HNSW 索引失效（退化全表扫描）。
+    #   正确姿势是"召回 → 过滤 → topK"三阶段。
+    # 知识库小（< 100 chunk）时，设成覆盖全库也无所谓。
+    hnsw-candidates: 20
+    # HNSW 检索精度 ef_search：值越大越准越慢，默认 40。
+    # 查询前 SET LOCAL 生效，只在当前事务内，用完自动恢复。
+    hnsw-ef-search: 40
+    # ============================================================
+    # 混合检索参数（步骤 5 新增）
+    # ============================================================
+    # 关键词检索候选数：BM25/全文检索这一路先召回这么多，再参与 RRF 融合。
+    keyword-candidates: 20
+    # RRF 平滑常量：score = 1 / (rrf-k + rank)，业界常用默认值 60。
+    rrf-k: 60
+    # ============================================================
+    # Rerank 精排配置（步骤 6 新增）
+    # ============================================================
+    # Rerank 是两阶段检索的"精排阶段"：召回阶段（向量+关键词+RRF）拿到 top20，
+    # 再由 Cross-Encoder 对这 20 个逐一打分重排，取最终 topK(3) 注入 Prompt。
+    #
+    # 为什么需要精排：召回用的 Bi-Encoder（双塔）问题和文档独立编码，
+    # 只能比较"方向像不像"，无法做细粒度词级交互；
+    # Cross-Encoder 把问题和文档拼在一起过 Transformer，能精确判断"到底相不相关"。
+    #
+    # provider 三种取值：
+    #   none       —— 关闭精排，退回步骤 5 行为（开发期可对比效果）
+    #   llm-judge  —— 用当前 chat 模型当裁判打分（零基建，但会消耗云端 GLM token）
+    #   tei        —— 对接 TEI 服务跑 BGE-reranker-v2-m3 真正的 Cross-Encoder（主推荐）
+    #
+    # 2026-07-06 切到 GLM-5.2 云端后，LLM-as-judge 的每次 rerank 都会产生额外 token 成本。
+    # 所以默认改成 tei：正常请求走本地/自建 Cross-Encoder，TEI 超时或异常时再由
+    # RerankService 自动降级到 llm-judge，保证“成本优先 + 可用性兜底”。
+    rerank:
+      provider: ${LLM_RAG_RERANK_PROVIDER:tei}
+      # 参与精排的候选上限：RRF 融合后取前这么多个交给 Rerank。
+      # 经验值 = topK 的 5~10 倍。候选越多越慢越贵（Cross-Encoder 每条要一次前向传播）。
+      candidate-limit: 20
+      # 精排分数阈值（0~1）：分数低于此值的候选即使进 topK 也不注入 Prompt，
+      # 防止"勉强相关"的资料误导模型。注意和向量 min-similarity 是两套量纲。
+      # 2026-06-29 第七阶段补充售后知识库后，实测本地 qwen 作为 llm-judge 对中文制度类 chunk
+      # 打分偏保守；0.3 会把已召回到的退款规则/通知模板误过滤掉。
+      # 调到 0.1 后能保留真实相关 chunk，同时仍由 topK 和 RRF 排序控制噪声。
+      # --------------------------------------------------------------------
+      # 2026-07-06 修复 LlmJudgeRerankProvider 的 Jackson 2/3 双轨 bug 后，
+      # rerank 才真正生效（之前每个候选都因 Type definition error 走兜底，
+      # rerankScore 实际等于 originalScore）。修复后建议先观察一轮真实打分分布，
+      # 再决定是否回调到 0.2~0.3（qwen 对中文制度类打分仍偏保守，不要直接拉到 0.3）。
+      min-score: 0.1
+      # TEI 服务配置（provider=tei 时生效）
+      tei:
+        base-url: ${TEI_RERANK_BASE_URL:http://127.0.0.1:8082}
+        timeout-ms: ${TEI_RERANK_TIMEOUT_MS:5000}
+        normalize: ${TEI_RERANK_NORMALIZE:false}
+      # LLM-as-judge 配置（provider=llm-judge 时生效）
+      llm-judge:
+        # 复用哪个模型当裁判：chat = 复用 llm.chat（当前 Qwen3.6-27B Q3_K_M）
+        model-ref: chat
+        timeout-ms: 10000
+        # 每个 chunk 的最大输入字符数（截断，省 token）
+        max-chunk-chars: 500
+  embedding:
+    # 如果 chat 和 embedding 都走同一家服务，可以不单独配，默认回退到 llm.chat.*。
+    # 例如接 GLM：
+    #   LLM_EMBEDDING_API_KEY=你的_key
+    #   LLM_EMBEDDING_BASE_URL=https://open.bigmodel.cn/api/paas/v4
+    #   LLM_EMBEDDING_MODEL=embedding-3
+    #   LLM_EMBEDDING_REQUEST_DIMENSIONS=2048
+    api-key: ${LLM_EMBEDDING_API_KEY:${LLM_CHAT_API_KEY:local}}
+    base-url: ${LLM_EMBEDDING_BASE_URL:${LLM_CHAT_BASE_URL:http://127.0.0.1:8080/v1}}
+    model: ${LLM_EMBEDDING_MODEL:Qwen3.6-27B-Q3_K_M.gguf}
+    # 可选：显式要求 Embedding 接口返回多少维。0 = 不传。
+    # 对 GLM embedding-3 可配 256 / 512 / 1024 / 2048；本地 llama.cpp 一般保持 0。
+    request-dimensions: ${LLM_EMBEDDING_REQUEST_DIMENSIONS:0}
+    # 数据库列当前固定是 halfvec(4000)，所以写入前统一把向量适配到 4000 维：
+    #   - 高维模型：截断到 4000
+    #   - 低维模型：尾部补 0 到 4000
+    # 这样切 GLM 2048 维模型时，不需要先改整套 pgvector schema。
+    max-dimension: ${LLM_EMBEDDING_MAX_DIMENSION:4000}

@@ -2,6 +2,8 @@ package com.example.aiagent.service;
 
 import com.example.aiagent.config.ChatModelProperties;
 import com.example.aiagent.dto.ContextQaResponse;
+import com.example.aiagent.token.TokenBudgetManager;
+import com.example.aiagent.token.TokenBudgetSnapshot;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
@@ -44,6 +46,11 @@ public class ContextQaService {
     private final ChatModelProperties chatModelProperties;
     private final RestClient.Builder restClientBuilder;
     private final ObjectMapper objectMapper;
+    /**
+     * 这条链路直接用 RestClient，不会经过 Spring AI Advisor；
+     * 因此必须显式接入同一套 Budget，避免演示接口成为绕过生产治理的后门。
+     */
+    private final TokenBudgetManager tokenBudgetManager;
 
     /**
      * 基于固定资料回答问题。
@@ -67,7 +74,7 @@ public class ContextQaService {
      */
     private String callModel(List<Map<String, String>> messages) {
         if (!StringUtils.hasText(chatModelProperties.apiKey())) {
-            throw new IllegalStateException("请先配置环境变量 LLM_API_KEY，使用本地模型时可设置为 local");
+            throw new IllegalStateException("请先配置环境变量 LLM_CHAT_API_KEY，使用本地模型时可设置为 local");
         }
 
         RestClient restClient = restClientBuilder
@@ -76,9 +83,12 @@ public class ContextQaService {
                 .defaultHeader("Content-Type", MediaType.APPLICATION_JSON_VALUE)
                 .build();
 
+        // 先做输入预检，再联网。结构化 JSON 问答也可能被超长资料或用户输入放大。
+        TokenBudgetSnapshot snapshot = tokenBudgetManager.requireMapMessages("context-qa", messages, 0);
         Map<String, Object> requestBody = Map.of(
                 "model", chatModelProperties.model(),
                 "temperature", 0.1,
+                "max_tokens", chatModelProperties.maxOutputTokens(),
                 "response_format", Map.of("type", "json_object"),
                 "messages", messages
         );
@@ -88,6 +98,9 @@ public class ContextQaService {
                 .body(requestBody)
                 .retrieve()
                 .body(JsonNode.class);
+
+        // 能拿到 Provider usage 时记录真实值；缺失时 recorder 自动降级成保守估算。
+        tokenBudgetManager.recordOpenAiCompatibleUsage("context-qa", response, snapshot);
 
         String content = response
                 .path("choices")
