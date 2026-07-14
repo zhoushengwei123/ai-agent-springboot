@@ -1,6 +1,6 @@
 # ai-agent-springboot
 
-> 生产级 AI Agent 后端,深度实践 Spring AI 2.0 + LangGraph4j,从手写实现到框架原生,双轨对照学习与落地。
+> AI Agent 后端,深度实践 Spring AI 2.0 + LangGraph4j,从手写实现到框架原生,双轨对照学习与落地。
 
 [![Java](https://img.shields.io/badge/Java-17-orange)](https://openjdk.org/)
 [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.0.0-green)](https://spring.io/projects/spring-boot)
@@ -11,7 +11,7 @@
 
 ## 项目简介
 
-这是一个**生产级 AI Agent 后端项目**,目标是深入掌握生产级 Agent 内核机制 + Spring AI 2.0 框架,并落地到一个完整的**智能客服系统**(售后工单场景)。
+这是一个** AI Agent 后端项目**,目标是深入掌握生产级 Agent 内核机制 + Spring AI 2.0 框架,并落地到一个完整的**智能客服系统**(售后工单等场景)陆续完善其他场景支持。
 
 项目采用 **双轨并存**策略:
 - **手写版**(`service/`、`agent/`、`tool/` 包)—— 从零实现 Agent 内核,理解底层原理
