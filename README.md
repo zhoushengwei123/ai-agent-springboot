@@ -99,7 +99,7 @@ src/main/java/com/example/aiagent/
 
 ```bash
 # 1. 克隆项目
-git clone https://github.com/zhou/ai-agent-springboot.git
+git clone https://github.com/zhoushengwei123/ai-agent-springboot.git
 cd ai-agent-springboot
 
 # 2. 初始化数据库(执行 docs/sql/ 下的建表脚本)
