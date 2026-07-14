@@ -116,17 +116,51 @@ export LLM_CHAT_MODEL=glm-4.5
 
 ### 核心接口
 
+### 核心接口
+
+项目接口按"演进顺序"分四层,从基础对话到生产级 AgentGraph:
+
+**第一层:基础对话(学习起点)**
+
 | 接口 | 说明 |
 |------|------|
-| `POST /api/chat` | 基础对话 |
-| `POST /api/chat/stream` | SSE 流式对话 |
-| `POST /api/agent/chat` | ReAct Agent(多轮工具调用) |
-| `GET /api/agent/runs/{id}` | 查询 Agent 运行状态 |
-| `POST /api/v1/cs/agent/chat-graph` | 客服 AgentGraph(状态机编排) |
-| `POST /api/v1/cs/rag/search` | 客服 RAG 混合检索 |
-| `POST /api/v1/cs/memory/recall` | 长期记忆召回 |
-| `POST /api/evaluation/run` | 评测运行 |
-| `POST /mcp` | MCP Server 端点 |
+| `POST /api/chat` | 基础对话(手写 RestClient 调 LLM) |
+| `POST /api/chat/stream` | SSE 流式对话(边生成边返回) |
+| `POST /api/prompt/json/intent` | 结构化输出练习(JSON 意图分析) |
+| `POST /api/prompt/context/qa` | 资料问答练习(RAG 前置能力) |
+
+**第二层:ReAct Agent(工具编排)**
+
+| 接口 | 说明 |
+|------|------|
+| `POST /api/agent/chat` | ReAct Agent(多轮工具调用,带循环截断) |
+| `GET /api/agent/runs/{id}` | 查询 Agent 运行状态(可回放) |
+| `POST /api/agent/runs/{id}/resume` | 恢复中断的 Agent(人工审批后继续) |
+
+**第三层:客服 Agent 五代演进(核心,推荐从 `/chat-graph` 读起)**
+
+| 接口 | 说明 |
+|------|------|
+| `POST /api/v1/cs/agent/chat` | v1 确定性编排(意图→RAG→业务查询→工单) |
+| `POST /api/v1/cs/agent/chat-tool-calling` | v2 模型自主选工具(Spring AI ToolCallingAdvisor) |
+| `POST /api/v1/cs/agent/chat-with-actions` | v3 + 动作型工具人工审批(pending_action) |
+| **`POST /api/v1/cs/agent/chat-graph`** | **v4 LangGraph4j 状态机(可中断/可恢复/可审计)★核心** |
+| `POST /api/v1/cs/agent/chat-graph/resume` | 图恢复(审批通过后从中断点继续) |
+
+> `/chat-graph` 是项目集大成者:7 节点 StateGraph(意图→记忆→Query改写→召回→Plan→执行→总结),支持结构化多意图任务总账、完整性门禁、领域 Agent 白名单。返回 `status` 区分 `DONE` / `BLOCKED_ON_CONFIRM` / `FAILED`。
+
+**第四层:业务域 + 评测 + MCP**
+
+| 接口 | 说明 |
+|------|------|
+| `POST /api/v1/cs/rag/chat` | 客服知识库 RAG(向量+关键词+RRF+Rerank 混合检索) |
+| `GET /api/v1/cs/memory/customers/{id}` | 客户长期记忆召回(语义+重要度+时间衰减加权) |
+| `POST /api/v1/cs/tickets/route` | 工单自动分流(规则+LLM) |
+| `POST /api/v1/cs/risk/assess` | 投诉风险升级判断 |
+| `POST /api/v1/cs/copilot/replies` | 坐席助手(AI 辅助回复) |
+| `POST /api/evaluation/run` | Agent / RAG 评测运行 |
+| `POST /api/v1/cs/agent-graph-eval/runs` | AgentGraph 全链路评测 |
+| `POST /mcp` | MCP Server 端点(工具标准化暴露) |
 
 ## 学习路线与文档
 
