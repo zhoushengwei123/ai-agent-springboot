@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Rerank 精排可视化教学 - 步骤6</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: -apple-system, "Microsoft YaHei", sans-serif; background: #0f172a; color: #e2e8f0; height: 100vh; display: flex; flex-direction: column; }
+
+.header { background: #1e293b; padding: 12px 24px; display: flex; align-items: center; gap: 16px; border-bottom: 1px solid #334155; flex-shrink: 0; }
+.header h1 { font-size: 17px; font-weight: 600; color: #f1f5f9; }
+.header .tag { font-size: 11px; background: #a855f7; padding: 2px 10px; border-radius: 12px; color: #fff; }
+.header .nav-link { margin-left: auto; font-size: 12px; color: #94a3b8; text-decoration: none; padding: 4px 10px; border: 1px solid #475569; border-radius: 4px; }
+.header .nav-link:hover { background: #334155; }
+
+.main { flex: 1; display: flex; overflow: hidden; }
+
+/* 左：输入区 */
+.input-panel { width: 340px; display: flex; flex-direction: column; border-right: 1px solid #334155; background: #1e293b; flex-shrink: 0; }
+.panel-header { padding: 12px 16px; background: #0f172a; font-weight: 600; font-size: 13px; color: #94a3b8; border-bottom: 1px solid #334155; }
+.quick-questions { padding: 10px; display: flex; flex-direction: column; gap: 6px; border-bottom: 1px solid #334155; }
+.qq-title { font-size: 11px; color: #64748b; margin-bottom: 2px; }
+.qq-btn { text-align: left; background: #334155; border: 1px solid #475569; color: #cbd5e1; padding: 7px 10px; border-radius: 6px; font-size: 12px; cursor: pointer; transition: all 0.15s; }
+.qq-btn:hover { background: #475569; border-color: #64748b; }
+
+.config-area { padding: 12px; border-bottom: 1px solid #334155; }
+.config-area label { font-size: 11px; color: #94a3b8; display: block; margin-bottom: 4px; }
+.config-row { display: flex; gap: 8px; margin-bottom: 8px; align-items: center; }
+.config-row input { width: 70px; padding: 5px 8px; background: #0f172a; border: 1px solid #475569; border-radius: 4px; color: #e2e8f0; font-size: 12px; }
+.config-row span { font-size: 11px; color: #64748b; }
+
+.provider-status { padding: 10px 12px; background: #0f172a; border-bottom: 1px solid #334155; font-size: 11px; }
+.provider-status .pv { color: #a855f7; font-weight: 600; }
+
+.input-area { padding: 10px; border-top: 1px solid #334155; display: flex; gap: 8px; margin-top: auto; }
+.input-area input { flex: 1; padding: 8px 10px; background: #0f172a; border: 1px solid #475569; border-radius: 6px; color: #e2e8f0; font-size: 13px; outline: none; }
+.input-area input:focus { border-color: #a855f7; }
+.input-area button { padding: 8px 16px; background: #a855f7; color: #fff; border: none; border-radius: 6px; cursor: pointer; font-size: 13px; font-weight: 500; }
+.input-area button:hover { background: #9333ea; }
+.input-area button:disabled { background: #475569; cursor: not-allowed; }
+
+/* 中：精排可视化 */
+.viz-panel { flex: 1; display: flex; flex-direction: column; background: #0f172a; }
+.viz-content { flex: 1; overflow-y: auto; padding: 16px; }
+
+.stage-card { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 14px; margin-bottom: 14px; }
+.stage-card h3 { font-size: 13px; color: #fbbf24; margin-bottom: 10px; font-weight: 600; }
+.stage-card .sub { font-size: 11px; color: #64748b; margin-bottom: 8px; }
+
+/* 候选行：名次变化图 */
+.cand-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; background: #0f172a; border-radius: 5px; margin-bottom: 4px; font-size: 12px; }
+.cand-rank-before { width: 26px; height: 26px; border-radius: 50%; background: #334155; color: #94a3b8; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 11px; flex-shrink: 0; }
+.cand-arrow { color: #64748b; font-size: 14px; flex-shrink: 0; }
+.cand-rank-after { width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 11px; flex-shrink: 0; }
+.cand-rank-after.top1 { background: #a855f7; color: #fff; }
+.cand-rank-after.top2 { background: #6d28d9; color: #fff; }
+.cand-rank-after.top3 { background: #4c1d95; color: #ddd6fe; }
+.cand-rank-after.other { background: #334155; color: #94a3b8; }
+.cand-change { font-size: 10px; font-weight: bold; padding: 1px 5px; border-radius: 3px; flex-shrink: 0; width: 38px; text-align: center; }
+.cand-change.up { background: #064e3b; color: #6ee7b7; }
+.cand-change.down { background: #450a0a; color: #fca5a5; }
+.cand-change.same { background: #1e293b; color: #64748b; }
+.cand-source { flex: 1; color: #cbd5e1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: "Microsoft YaHei"; }
+.cand-score { font-family: monospace; color: #a855f7; font-size: 11px; flex-shrink: 0; }
+
+/* 指标条 */
+.metric-bar { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.metric-chip { background: #0f172a; border: 1px solid #475569; padding: 6px 12px; border-radius: 6px; font-size: 11px; }
+.metric-chip .label { color: #64748b; }
+.metric-chip .val { color: #a855f7; font-weight: 600; margin-left: 4px; font-family: monospace; }
+
+.empty-hint { text-align: center; color: #64748b; margin-top: 60px; font-size: 13px; line-height: 2; padding: 0 20px; }
+.empty-hint .big { font-size: 32px; margin-bottom: 10px; }
+
+/* 右：教学说明 */
+.edu-panel { width: 340px; background: #1e293b; border-left: 1px solid #334155; display: flex; flex-direction: column; flex-shrink: 0; }
+.edu-content { flex: 1; overflow-y: auto; padding: 14px; }
+.edu-content h3 { font-size: 13px; color: #fbbf24; margin: 10px 0 6px; font-weight: 600; }
+.edu-content h3:first-child { margin-top: 0; }
+.edu-content p { font-size: 12px; color: #cbd5e1; line-height: 1.7; margin-bottom: 6px; }
+.edu-content code { background: #0f172a; color: #f472b6; padding: 1px 5px; border-radius: 3px; font-size: 11px; font-family: "Consolas", monospace; }
+.edu-content .tip { background: #581c8740; border-left: 3px solid #a855f7; padding: 8px 10px; border-radius: 4px; margin: 8px 0; font-size: 11px; color: #ddd6fe; line-height: 1.6; }
+.edu-content .warn { background: #78350f40; border-left: 3px solid #fbbf24; padding: 8px 10px; border-radius: 4px; margin: 8px 0; font-size: 11px; color: #fde68a; line-height: 1.6; }
+.edu-content pre { background: #0f172a; padding: 8px; border-radius: 4px; font-size: 11px; color: #94a3b8; overflow-x: auto; margin: 6px 0; }
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: #1e293b; }
+::-webkit-scrollbar-thumb { background: #475569; border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: #64748b; }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>Rerank 精排可视化</h1>
+  <span class="tag">步骤 6 · Cross-Encoder</span>
+  <a class="nav-link" href="/rag.html">← RAG 教学页</a>
+  <a class="nav-link" href="/evaluation.html">评测页 →</a>
+</div>
+
+<div class="main">
+
+  <!-- 左：输入 -->
+  <div class="input-panel">
+    <div class="panel-header">① 输入问题</div>
+    <div class="quick-questions">
+      <div class="qq-title">试试这些（观察精排如何重排）：</div>
+      <button class="qq-btn" onclick="quickAsk('年假当年没休完怎么办')">🎯 精排敏感：年假当年没休完怎么办</button>
+      <button class="qq-btn" onclick="quickAsk('病假工资怎么算')">🎯 精排敏感：病假工资怎么算</button>
+      <button class="qq-btn" onclick="quickAsk('出差住宿报销标准')">🎯 精排敏感：出差住宿报销标准</button>
+      <button class="qq-btn" onclick="quickAsk('公积金缴纳比例')">📋 通用：公积金缴纳比例</button>
+    </div>
+
+    <div class="config-area">
+      <label>topK（最终注入 Prompt 几条）</label>
+      <div class="config-row">
+        <input type="number" id="topK" value="3" min="1" max="10" />
+        <span>建议 3-5，企业常用 3</span>
+      </div>
+    </div>
+
+    <div class="provider-status" id="providerStatus">
+      精排 Provider: <span class="pv">加载中...</span>
+    </div>
+
+    <div class="input-area">
+      <input type="text" id="userInput" placeholder="输入问题，回车发送..."
+             onkeydown="if(event.key==='Enter') doRerank()" />
+      <button id="sendBtn" onclick="doRerank()">精排</button>
+    </div>
+  </div>
+
+  <!-- 中：精排可视化 -->
+  <div class="viz-panel">
+    <div class="panel-header">② 精排前后名次变化（后端真实数据）</div>
+    <div class="viz-content" id="vizContent">
+      <div class="empty-hint">
+        <div class="big">🔀</div>
+        输入问题后，这里会展示：<br>
+        ① 召回阶段（RRF）的排名<br>
+        ② 精排阶段（Cross-Encoder）的排名<br>
+        ③ 每条候选的名次升降箭头<br><br>
+        绿色↑ = 精排把它提上来了<br>
+        红色↓ = 精排把它压下去了
+      </div>
+    </div>
+  </div>
+
+  <!-- 右：教学说明 -->
+  <div class="edu-panel">
+    <div class="panel-header">③ Cross-Encoder 原理</div>
+    <div class="edu-content" id="eduContent">
+      <h3>什么是 Rerank 精排</h3>
+      <p>召回阶段（向量+关键词+RRF）用 <b>Bi-Encoder</b>（双塔），问题和文档独立编码，只能比较"方向像不像"。</p>
+      <p>Rerank 用 <b>Cross-Encoder</b>（交叉编码器），把问题和文档拼在一起过 Transformer，做 self-attention，能精确判断"到底相不相关"。</p>
+      <pre>Bi-Encoder:
+  问题→[编码]→向量A
+  文档→[编码]→向量B
+  相关=cos(A,B)  ←独立编码
+
+Cross-Encoder:
+  [编码(问题+文档)]→分数
+  ←从一开始就在同一个模型里</pre>
+
+      <h3>两阶段检索（企业标准）</h3>
+      <p><code>召回(Bi-Encoder,快但粗)</code> → 取 top20<br>
+         <code>精排(Cross-Encoder,慢但准)</code> → 取 topK(3)</p>
+      <div class="tip">💡 召回率交给 Bi-Encoder，准确率交给 Cross-Encoder。Google、百度、电商搜索都用这个范式。</div>
+
+      <h3>本项目的两种 Provider</h3>
+      <p><code>tei</code> —— 对接 TEI 跑 BGE-reranker-v2-m3，真正的 Cross-Encoder（需 GPU）</p>
+      <p><code>llm-judge</code> —— 用现有 qwen 当裁判打 0-10 分（零基建，默认）</p>
+      <div class="warn">⚠️ 看"精排 Provider"那一栏：如果显示 <code>llm-judge(fallback)</code>，说明 TEI 挂了自动降级到 LLM 裁判。</div>
+
+      <h3>名次升降怎么看</h3>
+      <p>中间区的每个候选：<br>
+         <code>圆圈数字</code> = 名次（紫=入选 topK，灰=落选）<br>
+         <code>↑3</code> = 精排把它从第 X 名提到第 Y 名（上升 3 位）<br>
+         <code>↓2</code> = 精排把它压下去了</p>
+      <div class="tip">💡 精排的价值就在这些箭头里：召回阶段靠后但实际更相关的 chunk，被 Cross-Encoder 提到前面。</div>
+
+      <h3>为什么分数比向量相似度"克制"</h3>
+      <p>向量相似度常在 0.7~0.9（中文语义空间基础接近度）；Cross-Encoder 分数真正不相关的会明显低（0.1~0.3）。所以 min-score 阈值（默认 0.3）比 min-similarity（0.7）低。</p>
+    </div>
+  </div>
+
+</div>
+
+<script>
+let lastData = null;
+
+function quickAsk(q) {
+  document.getElementById('userInput').value = q;
+  doRerank();
+}
+
+async function doRerank() {
+  const input = document.getElementById('userInput');
+  const q = input.value.trim();
+  if (!q) return;
+  input.value = '';
+  document.getElementById('sendBtn').disabled = true;
+  document.getElementById('vizContent').innerHTML = '<div class="empty-hint"><div class="big">⏳</div>精排中（如果用 LLM-as-judge 会慢一些，每个候选要调一次模型）...</div>';
+
+  const topK = parseInt(document.getElementById('topK').value) || 3;
+
+  try {
+    const resp = await fetch('/api/knowledge/rerank/debug', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: q, topK: topK })
+    });
+    if (!resp.ok) {
+      const t = await resp.text();
+      throw new Error('HTTP ' + resp.status + ': ' + t);
+    }
+    const data = await resp.json();
+    lastData = data;
+    renderViz(data, q);
+    updateProvider(data);
+    updateEdu(data);
+  } catch (e) {
+    document.getElementById('vizContent').innerHTML = '<div class="empty-hint" style="color:#fca5a5;">❌ 请求失败: ' + escapeHtml(e.message) + '</div>';
+  } finally {
+    document.getElementById('sendBtn').disabled = false;
+  }
+}
+
+function updateProvider(data) {
+  const el = document.getElementById('providerStatus');
+  const cfg = data.rerankConfig || {};
+  const used = data.rerankProvider || 'unknown';
+  const enabled = data.rerankEnabled;
+  el.innerHTML = '精排 Provider: <span class="pv">' + escapeHtml(used) + '</span>' +
+    ' | 候选上限: <span class="pv">' + (cfg.candidateLimit || 20) + '</span>' +
+    ' | 启用: <span class="pv">' + (enabled ? '是' : '否') + '</span>';
+}
+
+function renderViz(data, q) {
+  const t = data.trace || {};
+  const rerankScores = t.rerankScores || [];
+  const hybridScores = t.hybridScores || [];
+  const c = document.getElementById('vizContent');
+
+  let html = '';
+
+  // 指标条
+  html += '<div class="metric-bar">';
+  html += metricChip('精排耗时', (t.rerankCostMs || 0) + 'ms');
+  html += metricChip('Provider', escapeHtml(t.rerankProvider || 'none'));
+  html += metricChip('精排候选', (t.rerankCandidateCount || 0) + ' 个');
+  html += metricChip('最终 topK', (data.topResults || []).length + ' 个');
+  html += metricChip('检索总耗时', (data.totalSearchCostMs || 0) + 'ms');
+  html += '</div>';
+
+  // RRF 召回阶段
+  html += '<div class="stage-card">';
+  html += '<h3>① 召回阶段（向量 + 关键词 + RRF 融合）</h3>';
+  html += '<div class="sub">这是精排 <b>之前</b> 的排名，按 RRF 分数排。只展示前 ' + (t.rerankCandidateCount || hybridScores.length) + ' 个进入精排的候选。</div>';
+  const showCount = Math.min(t.rerankCandidateCount || hybridScores.length, hybridScores.length);
+  for (let i = 0; i < showCount; i++) {
+    const h = hybridScores[i];
+    if (!h) break;
+    const rank = i + 1;
+    const cls = rank === 1 ? 'top1' : (rank === 2 ? 'top2' : (rank === 3 ? 'top3' : 'other'));
+    html += '<div class="cand-row">' +
+      '<div class="cand-rank-before">' + rank + '</div>' +
+      '<div class="cand-source" title="' + escapeAttr(h.source || '') + '">' + escapeHtml(h.source || '') + '</div>' +
+      '<div class="cand-score">RRF ' + (h.finalScore || 0).toFixed(4) + '</div>' +
+      '</div>';
+  }
+  html += '</div>';
+
+  // 精排后阶段
+  html += '<div class="stage-card">';
+  html += '<h3>② 精排阶段（Cross-Encoder 重排后）</h3>';
+  html += '<div class="sub">这是精排 <b>之后</b> 的排名。圆圈颜色：紫=入选 topK，灰=落选。</div>';
+
+  if (!rerankScores || rerankScores.length === 0) {
+    html += '<div class="sub" style="color:#fca5a5;">没有精排数据（可能 Provider=none 或全部被 min-score 过滤）</div>';
+  } else {
+    for (const r of rerankScores) {
+      const after = r.rankAfter;
+      const before = r.rankBefore;
+      const change = r.rankChange;
+      const cls = after === 1 ? 'top1' : (after === 2 ? 'top2' : (after === 3 ? 'top3' : 'other'));
+      let changeCls = 'same', changeText = '持平';
+      if (change > 0) { changeCls = 'up'; changeText = '↑' + change; }
+      else if (change < 0) { changeCls = 'down'; changeText = '↓' + Math.abs(change); }
+
+      html += '<div class="cand-row">' +
+        '<div class="cand-rank-before">' + before + '</div>' +
+        '<div class="cand-arrow">→</div>' +
+        '<div class="cand-rank-after ' + cls + '">' + after + '</div>' +
+        '<div class="cand-change ' + changeCls + '">' + changeText + '</div>' +
+        '<div class="cand-source" title="' + escapeAttr(r.source || '') + '">' + escapeHtml(r.source || '') + '</div>' +
+        '<div class="cand-score">精排 ' + (r.rerankScore || 0).toFixed(3) + '</div>' +
+        '</div>';
+    }
+  }
+  html += '</div>';
+
+  // 说明 min-score 过滤
+  html += '<div class="stage-card">';
+  html += '<h3>③ 分数解读</h3>';
+  html += '<div class="sub">精排分数低于配置阈值的候选即使排名靠前也会被丢弃，防止"勉强相关"的资料误导模型。</div>';
+  html += '<p style="font-size:11px;color:#94a3b8;line-height:1.8;">' +
+    'originalScore = 召回阶段分数（RRF）<br>' +
+    'rerankScore = Cross-Encoder/LLM 给的相关性分（0~1）<br>' +
+    'rankChange = 召回名次 - 精排名次（正=上升）</p>';
+  html += '</div>';
+
+  c.innerHTML = html;
+}
+
+function updateEdu(data) {
+  const edu = document.getElementById('eduContent');
+  const t = data.trace || {};
+  const rerankScores = t.rerankScores || [];
+  const ups = rerankScores.filter(r => r.rankChange > 0);
+  const downs = rerankScores.filter(r => r.rankChange < 0);
+
+  let extra = '';
+  if (rerankScores.length > 0) {
+    extra = '<h3>🔬 本次精排观察</h3>' +
+      '<p>精排后保留 <code>' + rerankScores.length + '</code> 条候选<br>' +
+      '名次上升: <code>' + ups.length + '</code> 条<br>' +
+      '名次下降: <code>' + downs.length + '</code> 条</p>';
+    if (ups.length > 0) {
+      const top = ups.reduce((a, b) => a.rankChange > b.rankChange ? a : b);
+      extra += '<div class="tip">💡 提升最大的是 <code>' + escapeHtml(top.source || '') + '</code>，从第 ' + top.rankBefore + ' 提到第 ' + top.rankAfter + '（↑' + top.rankChange + '）。这就是 Cross-Encoder 的价值——召回阶段靠后但实际更相关的被提上来。</div>';
+    }
+  }
+
+  // 在现有内容后追加本次观察
+  const baseHtml = edu.innerHTML;
+  const marker = '<h3>🔬 本次精排观察</h3>';
+  const cutIdx = baseHtml.indexOf(marker);
+  const keep = cutIdx >= 0 ? baseHtml.substring(0, cutIdx) : baseHtml;
+  edu.innerHTML = keep + extra;
+}
+
+function metricChip(label, val) {
+  return '<div class="metric-chip"><span class="label">' + label + '</span><span class="val">' + val + '</span></div>';
+}
+
+function escapeHtml(t) { if (t == null) return ''; const d = document.createElement('div'); d.textContent = t; return d.innerHTML; }
+function escapeAttr(t) { return escapeHtml(t).replace(/"/g, '&quot;'); }
+</script>
+
+</body>
+</html>

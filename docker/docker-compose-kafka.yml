@@ -1,0 +1,114 @@
+# ============================================================
+# 阶段 K：Kafka 本地开发环境（KRaft 单节点 + kafka-ui）
+# ============================================================
+# 启动：
+#   docker compose -f docker/docker-compose-kafka.yml up -d
+#
+# 停止并清理（保留数据卷）：
+#   docker compose -f docker/docker-compose-kafka.yml down
+#
+# 停止并删除数据（重置 broker，慎用）：
+#   docker compose -f docker/docker-compose-kafka.yml down -v
+#
+# 为什么用 KRaft 模式：
+#   - Kafka 4.x 已完全移除 Zookeeper（KIP-833），KRaft 是唯一内置共识协议。
+#   - 单节点模式下无需额外元数据节点，一个进程同时充当 controller + broker。
+#   - 启动比 Zookeeper 方案快很多，内存占用小，适合本地学习/验收环境。
+#
+# ⚠️ 生产环境扩展要点（本 compose 不直接采用，仅供参照）：
+#   1. broker 要 ≥ 3 节点 + replication.factor=3 + min.insync.replicas=2，
+#      才能满足 acks=all 下的“高可用 + 不丢消息”。
+#   2. 本 compose 的 KAFKA_PROCESS_ROLES=broker,controller 是单节点兼任，
+#      生产要拆开（controller 至少 3 节点做仲裁）。
+#   3. listener 要分内外网两套，本 compose 为简化只暴露 plain 9092。
+#   4. 生产建议加 JMX/Prometheus 监控导出 + Cruise Guard 做自动均衡。
+#   5. topic 创建生产应该用 IaC 工具（terraform-kafka-provider / strimzi），
+#      不靠 auto.create.topics.enable（本 compose 关闭它，靠应用 NewTopic Bean 显式声明）。
+# ============================================================
+
+services:
+
+  # ------------------------------------------------------------
+  # Kafka broker（KRaft 单节点）
+  # ------------------------------------------------------------
+  # 镜像选择：apache/kafka 官方镜像（不是 bitnami/confluent），
+  # 因为它跟 Spring Kafka 4.0 官方兼容矩阵保持一致（kafka-clients 4.x ↔ broker 4.x）。
+  apache-kafka:
+    image: apache/kafka:4.1.1
+    container_name: ai-kafka
+    ports:
+      - "9092:9092"        # 宿主机访问端口（应用 spring.kafka.bootstrap-servers 指向这里）
+    environment:
+      # ---------- KRaft 元数据配置 ----------
+      # Kafka 4.x 必须显式声明节点身份：node.id 唯一，controller-quorum-voters 列出所有 controller。
+      # 单节点：只有一个 voter，写自己。
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: 'broker,controller'
+      KAFKA_CONTROLLER_QUORUM_VOTERS: '1@apache-kafka:29093'
+
+      # ---------- 监听器配置（修正：见下方） ----------
+      # apache/kafka 镜像的硬性约束：inter.broker.listener.name 必须出现在 advertised.listeners 里。
+      # 第一版配了独立的 BROKER listener 但 advertised 只写了 PLAINTEXT，导致启动报错。
+      # 单节点本地环境没必要区分 inter-broker 和外部流量，统一走 PLAINTEXT 最简洁。
+      KAFKA_LISTENERS: 'PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:29093'
+      KAFKA_ADVERTISED_LISTENERS: 'PLAINTEXT://127.0.0.1:9092'
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: 'CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT'
+      KAFKA_INTER_BROKER_LISTENER_NAME: 'PLAINTEXT'
+      KAFKA_CONTROLLER_LISTENER_NAMES: 'CONTROLLER'
+
+      # ---------- Cluster 身份 ----------
+      # KRaft 模式必须给 cluster 一个 uuid（用 process.roles 启动时必须存在）。
+      # 这里写死一个稳定的 uuid，让本地数据卷可被复用；生产应该用 kafka-storage 工具随机生成。
+      CLUSTER_ID: 'MkU3OEVBNTkwNTJENDM2Qk'
+
+      # ---------- Topic 管理 ----------
+      # 关闭自动建 topic：强制应用通过 NewTopic Bean 显式声明，
+      # 避免 producer 写错 topic 名时 broker 默默建一个错配的 topic。
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'false'
+
+      # ---------- 默认 topic 副本数（单节点本地必须为 1） ----------
+      # ⚠️ 生产必须改回 3，否则 acks=all 会因为 ISR 不足而拒绝写入。
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 1
+
+      # ---------- 日志保留（本地小，省盘） ----------
+      # segment/retention 都调小，方便观察 DLT 行为。
+      KAFKA_LOG_RETENTION_HOURS: 168          # 7 天
+      KAFKA_LOG_SEGMENT_BYTES: 10485760       # 10MB 切 segment
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      # kafka-topics 命令能正常 list 即视为 broker 已就绪。
+      # Spring Boot 启动时如果 broker 还没起来，@KafkaListener 会无限重连（默认行为），
+      # 但加 healthcheck 让 docker compose up 能等到 ready 再启动依赖应用。
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  # ------------------------------------------------------------
+  # kafka-ui（治理可视化面板）
+  # ------------------------------------------------------------
+  # 浏览器打开 http://127.0.0.1:8080 查看：
+  #   - topic 列表（cs-memory-embedding / cs-memory-embedding-dlt）
+  #   - 消息内容（DLT 里失败的任务 payload）
+  #   - consumer group lag（cs-memory-embedding-worker 的堆积情况）
+  # 学习/排查极其方便，生产环境换成更专业的 Kafka Manager / Cruise Control。
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: ai-kafka-ui
+    ports:
+      - "8083:8080"        # 宿主机 8083 → 容器 8080（避免和应用 8081 冲突）
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: apache-kafka:29092
+    depends_on:
+      apache-kafka:
+        condition: service_healthy
+
+volumes:
+  kafka-data:
+    name: ai-kafka-data

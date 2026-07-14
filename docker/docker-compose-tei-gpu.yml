@@ -1,0 +1,18 @@
+# ============================================================
+# TEI Rerank GPU override
+# ============================================================
+# 用法：
+#   docker compose -f docker/docker-compose-tei.yml -f docker/docker-compose-tei-gpu.yml up -d
+#
+# 前提：
+#   - 已安装 NVIDIA Driver
+#   - 已安装 NVIDIA Container Toolkit
+#   - Docker 能执行 `docker run --gpus all nvidia/cuda:12.2.0-base-ubuntu22.04 nvidia-smi`
+# ============================================================
+
+services:
+  tei-rerank:
+    # RTX 4070 Ti Super 属于 Ada Lovelace，CUDA compute capability 8.9。
+    # HuggingFace TEI 官方为 Ada 提供 89-1.9 镜像，比泛用 cuda tag 更精确。
+    image: ${TEI_IMAGE:-ghcr.io/huggingface/text-embeddings-inference:89-1.9}
+    gpus: all

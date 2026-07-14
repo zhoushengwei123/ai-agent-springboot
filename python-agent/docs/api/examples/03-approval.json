@@ -1,0 +1,228 @@
+{
+  "scenario": "高危动作触发审批 → 决策 → 恢复 → 完成",
+  "description": "B00 验收场景 3：覆盖高危动作 → interrupt → 审批列表/详情 → 决策 → resume → 完成。校验待办状态枚举 7 值齐全、UNKNOWN 查询、403 不泄露存在性。",
+  "steps": [
+    {
+      "step": 1,
+      "name": "发起退款动作草案",
+      "request": {
+        "method": "POST",
+        "path": "/v1/orders/OD20260711001/actions",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOi...",
+          "Content-Type": "application/json",
+          "x-idempotency-key": "01J-action-refund-001"
+        },
+        "body": {
+          "action_type": "TICKET_REFUND",
+          "reason": "行程变更",
+          "requested_amount": "86.50"
+        }
+      },
+      "response": {
+        "status": 202,
+        "body": {
+          "action_id": "action-3001",
+          "order_id": "OD20260711001",
+          "action_type": "TICKET_REFUND",
+          "status": "PENDING_APPROVAL",
+          "risk_level": "HIGH",
+          "requested_amount": "86.50",
+          "currency": "CNY",
+          "requires_approval": true,
+          "approval_reason": "MANAGER_APPROVAL_REQUIRED",
+          "expires_at": "2026-07-12T11:00:00+08:00",
+          "created_at": "2026-07-12T10:00:00+08:00"
+        }
+      }
+    },
+    {
+      "step": 2,
+      "name": "Run 触发 interrupt 等待审批（SSE 事件）",
+      "request": {
+        "method": "GET",
+        "path": "/v1/agent/runs/run-2001/events",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOi...",
+          "Accept": "text/event-stream"
+        }
+      },
+      "response": {
+        "status": 200,
+        "content_type": "text/event-stream",
+        "raw_stream": "event: queued\nid: run-2001:1\ndata: {\"run_id\":\"run-2001\",\"status\":\"QUEUED\",\"queued_at\":\"2026-07-12T10:00:00+08:00\"}\n\nevent: tool\nid: run-2001:2\ndata: {\"run_id\":\"run-2001\",\"tool_name\":\"refund_ticket\",\"tool_call_id\":\"tc-4002\",\"action_id\":\"action-3001\",\"status\":\"APPROVAL_REQUIRED\",\"timestamp\":\"2026-07-12T10:00:09+08:00\"}\n\nevent: interrupt\nid: run-2001:3\ndata: {\"run_id\":\"run-2001\",\"action_id\":\"action-3001\",\"reason\":\"MANAGER_APPROVAL_REQUIRED\",\"approval_required\":true,\"expires_at\":\"2026-07-12T11:00:00+08:00\",\"summary\":\"退款 86.50 元需主管审批\",\"timestamp\":\"2026-07-12T10:00:10+08:00\"}\n\n:keepalive\n"
+      }
+    },
+    {
+      "step": 3,
+      "name": "主管查询待审批列表",
+      "request": {
+        "method": "GET",
+        "path": "/admin/v1/approvals?status=PENDING_APPROVAL",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOi...supervisor"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": [
+            {
+              "approval_id": "apv-5001",
+              "action_id": "action-3001",
+              "tenant_id": "t-1001",
+              "status": "PENDING_APPROVAL",
+              "action_type": "TICKET_REFUND",
+              "risk_level": "HIGH",
+              "requested_amount": "86.50",
+              "currency": "CNY",
+              "original_intent": "帮我退掉上个订单",
+              "order_snapshot": {
+                "order_id": "OD20260711001",
+                "order_status": "COMPLETED",
+                "amount": "86.50",
+                "version": 3
+              },
+              "rule": "amount > subject.refund_limit",
+              "agent_suggestion": "订单在退款期限内，建议批准退款 86.50 元",
+              "requested_by": "u-2001",
+              "approved_by": null,
+              "expires_at": "2026-07-12T11:00:00+08:00",
+              "created_at": "2026-07-12T10:00:00+08:00"
+            }
+          ],
+          "next_cursor": null
+        }
+      }
+    },
+    {
+      "step": 4,
+      "name": "主管审批通过（带 MFA）",
+      "request": {
+        "method": "POST",
+        "path": "/admin/v1/approvals/apv-5001/decision",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOi...supervisor",
+          "Content-Type": "application/json",
+          "x-idempotency-key": "01J-approval-decision-001"
+        },
+        "body": {
+          "decision": "APPROVED",
+          "reason": "金额在权限范围内",
+          "mfa_code": "654321"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "approval_id": "apv-5001",
+          "action_id": "action-3001",
+          "decision": "APPROVED",
+          "decided_by": "u-3001",
+          "decided_at": "2026-07-12T10:15:00+08:00",
+          "next_status": "EXECUTING"
+        }
+      }
+    },
+    {
+      "step": 5,
+      "name": "恢复 Run 执行",
+      "request": {
+        "method": "POST",
+        "path": "/v1/agent/runs/run-2001/resume",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOi...",
+          "Content-Type": "application/json",
+          "x-idempotency-key": "01J-run-resume-001"
+        },
+        "body": {
+          "action_id": "action-3001",
+          "resume_type": "APPROVAL",
+          "approval_decision": "APPROVED",
+          "approver_context": { "mfa_verified": true }
+        }
+      },
+      "response": {
+        "status": 202,
+        "body": {
+          "run_id": "run-2001",
+          "status": "RUNNING",
+          "stream_url": "/v1/agent/runs/run-2001/events"
+        }
+      }
+    },
+    {
+      "step": 6,
+      "name": "审批过期场景（409）",
+      "request": {
+        "method": "POST",
+        "path": "/v1/agent/runs/run-2001/resume",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOi...",
+          "Content-Type": "application/json",
+          "x-idempotency-key": "01J-run-resume-002"
+        },
+        "body": {
+          "action_id": "action-3001",
+          "resume_type": "APPROVAL",
+          "approval_decision": "APPROVED",
+          "approver_context": { "mfa_verified": true }
+        }
+      },
+      "response": {
+        "status": 409,
+        "body": {
+          "code": "TOOL_APPROVAL_EXPIRED",
+          "message": "审批已过期，请重新发起",
+          "trace_id": "trace-3001",
+          "details": {
+            "action_id": "action-3001",
+            "expired_at": "2026-07-12T11:00:00+08:00"
+          },
+          "retryable": false
+        }
+      }
+    },
+    {
+      "step": 7,
+      "name": "UNKNOWN 状态查询（Tool 超时未知，禁重复点击）",
+      "request": {
+        "method": "GET",
+        "path": "/v1/pending-actions/action-3002",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOi..."
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "action_id": "action-3002",
+          "order_id": "OD20260711001",
+          "action_type": "TICKET_REFUND",
+          "status": "UNKNOWN",
+          "risk_level": "HIGH",
+          "requested_amount": "86.50",
+          "currency": "CNY",
+          "requires_approval": true,
+          "idempotency_key": "01J-action-refund-002",
+          "created_at": "2026-07-12T10:20:00+08:00"
+        },
+        "note": "UNKNOWN 状态前端禁用提交按钮，通过 action_id 轮询查询结果，不盲目重试"
+      }
+    },
+    {
+      "step": 8,
+      "name": "待办状态枚举 7 值齐全（轮询示例）",
+      "note": "以下展示同一 action_id 在不同时刻的状态值，覆盖枚举全部 7 值",
+      "status_enum_coverage": [
+        { "status": "PENDING_APPROVAL", "description": "已创建待审批" },
+        { "status": "APPROVED", "description": "审批通过" },
+        { "status": "REJECTED", "description": "审批拒绝" },
+        { "status": "EXPIRED", "description": "审批超时过期" },
+        { "status": "EXECUTING", "description": "正在执行 Tool" },
+        { "status": "UNKNOWN", "description": "Tool 超时未知，需查询" },
+        { "status": "COMPLETED", "description": "执行完成" }
+      ]
+    }
+  ]
+}

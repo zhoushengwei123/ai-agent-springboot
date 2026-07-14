@@ -1,0 +1,924 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RAG 实战教学 - 链路可视化</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+body {
+  font-family: -apple-system, "Microsoft YaHei", sans-serif;
+  background: #0f172a;
+  color: #e2e8f0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ========== 顶部标题栏 ========== */
+.header {
+  background: #1e293b;
+  padding: 12px 24px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  border-bottom: 1px solid #334155;
+  flex-shrink: 0;
+}
+.header h1 { font-size: 17px; font-weight: 600; color: #f1f5f9; }
+.header .tag {
+  font-size: 11px;
+  background: #3b82f6;
+  padding: 2px 10px;
+  border-radius: 12px;
+  color: #fff;
+}
+.header .nav-link {
+  margin-left: auto;
+  font-size: 12px;
+  color: #94a3b8;
+  text-decoration: none;
+  padding: 4px 10px;
+  border: 1px solid #475569;
+  border-radius: 4px;
+}
+.header .nav-link:hover { background: #334155; }
+
+/* ========== 主体：三栏布局 ========== */
+.main {
+  flex: 1;
+  display: flex;
+  overflow: hidden;
+}
+
+/* ===== 左侧：聊天 ===== */
+.chat-panel {
+  width: 360px;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid #334155;
+  background: #1e293b;
+  flex-shrink: 0;
+}
+.chat-header {
+  padding: 12px 16px;
+  background: #0f172a;
+  font-weight: 600;
+  font-size: 13px;
+  color: #94a3b8;
+  border-bottom: 1px solid #334155;
+}
+
+/* 快捷问题 */
+.quick-questions {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-bottom: 1px solid #334155;
+}
+.quick-questions .qq-title {
+  font-size: 11px;
+  color: #64748b;
+  margin-bottom: 2px;
+}
+.qq-btn {
+  text-align: left;
+  background: #334155;
+  border: 1px solid #475569;
+  color: #cbd5e1;
+  padding: 7px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.qq-btn:hover { background: #475569; border-color: #64748b; }
+
+/* 消息列表 */
+.chat-messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.message {
+  display: flex;
+  gap: 8px;
+  max-width: 95%;
+}
+.message.user { align-self: flex-end; flex-direction: row-reverse; }
+.message .avatar {
+  width: 28px; height: 28px;
+  border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: bold; color: #fff;
+  flex-shrink: 0;
+}
+.message.user .avatar { background: #3b82f6; }
+.message.ai .avatar { background: #10b981; }
+.message .bubble {
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.message.user .bubble { background: #1e40af; color: #fff; }
+.message.ai .bubble { background: #334155; color: #e2e8f0; }
+
+/* 引用来源 */
+.references {
+  margin-top: 6px;
+  padding: 6px 8px;
+  background: #1e293b;
+  border: 1px solid #475569;
+  border-radius: 6px;
+  font-size: 11px;
+  color: #94a3b8;
+}
+.references .ref-title {
+  font-weight: 600;
+  color: #fbbf24;
+  margin-bottom: 4px;
+}
+.references .ref-item {
+  margin: 2px 0;
+  padding: 3px 6px;
+  background: #0f172a;
+  border-radius: 4px;
+  border-left: 3px solid #10b981;
+}
+.references .ref-sim { color: #34d399; font-family: monospace; }
+
+/* 输入区 */
+.chat-input-area {
+  padding: 10px;
+  border-top: 1px solid #334155;
+  display: flex;
+  gap: 8px;
+}
+.chat-input-area input {
+  flex: 1;
+  padding: 8px 10px;
+  background: #0f172a;
+  border: 1px solid #475569;
+  border-radius: 6px;
+  color: #e2e8f0;
+  font-size: 13px;
+  outline: none;
+}
+.chat-input-area input:focus { border-color: #3b82f6; }
+.chat-input-area button {
+  padding: 8px 16px;
+  background: #3b82f6;
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+}
+.chat-input-area button:hover { background: #2563eb; }
+.chat-input-area button:disabled { background: #475569; cursor: not-allowed; }
+
+/* ===== 中间：链路追踪 ===== */
+.trace-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  background: #0f172a;
+}
+.trace-header {
+  padding: 12px 20px;
+  background: #1e293b;
+  font-weight: 600;
+  font-size: 13px;
+  color: #94a3b8;
+  border-bottom: 1px solid #334155;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.trace-header .stats {
+  display: flex;
+  gap: 12px;
+  font-size: 11px;
+  color: #64748b;
+}
+.trace-header .stats span { color: #fbbf24; }
+
+.trace-content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+}
+
+/* 时间线步骤 */
+.trace-step {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 4px;
+  position: relative;
+}
+.step-line {
+  width: 22px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+}
+.step-dot {
+  width: 11px; height: 11px;
+  border-radius: 50%;
+  border: 2px solid #475569;
+  background: #1e293b;
+  flex-shrink: 0;
+  z-index: 1;
+}
+.step-dot.active { background: #3b82f6; border-color: #3b82f6; animation: pulse 1s infinite; }
+.step-dot.success { background: #10b981; border-color: #10b981; }
+.step-dot.error { background: #ef4444; border-color: #ef4444; }
+.step-dot.warning { background: #fbbf24; border-color: #fbbf24; }
+.step-dot.shortcut { background: #a78bfa; border-color: #a78bfa; }
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+.step-connector {
+  width: 2px;
+  flex: 1;
+  background: #334155;
+  min-height: 6px;
+}
+.step-content {
+  flex: 1;
+  padding-bottom: 16px;
+  min-width: 0;
+}
+.step-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #f1f5f9;
+  margin-bottom: 4px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.step-title .cost {
+  font-size: 10px;
+  font-weight: normal;
+  color: #64748b;
+  background: #1e293b;
+  padding: 1px 6px;
+  border-radius: 8px;
+  font-family: monospace;
+}
+.step-detail {
+  font-size: 11px;
+  color: #94a3b8;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-all;
+  background: #1e293b;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid #334155;
+  max-height: 240px;
+  overflow-y: auto;
+  font-family: "Consolas", monospace;
+}
+
+/* 相似度排行榜 */
+.scoreboard {
+  margin-top: 8px;
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 6px;
+  padding: 8px;
+}
+.score-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 11px;
+  font-family: monospace;
+}
+.score-bar-bg {
+  flex: 1;
+  height: 14px;
+  background: #0f172a;
+  border-radius: 3px;
+  overflow: hidden;
+  position: relative;
+}
+.score-bar {
+  height: 100%;
+  background: #475569;
+  transition: width 0.3s;
+}
+.score-bar.pass { background: #10b981; }
+.score-bar.top { background: #3b82f6; }
+.score-row .score-val { width: 50px; text-align: right; }
+.score-row .score-name {
+  width: 160px;
+  font-family: "Microsoft YaHei", sans-serif;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #cbd5e1;
+}
+.score-row .score-tag {
+  font-size: 9px;
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+.score-tag.top { background: #1e40af; color: #93c5fd; }
+.score-tag.pass { background: #064e3b; color: #6ee7b7; }
+.score-tag.fail { background: #450a0a; color: #fca5a5; }
+
+/* ===== 右侧：教学说明 ===== */
+.edu-panel {
+  width: 320px;
+  background: #1e293b;
+  border-left: 1px solid #334155;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+.edu-header {
+  padding: 12px 16px;
+  background: #0f172a;
+  font-weight: 600;
+  font-size: 13px;
+  color: #94a3b8;
+  border-bottom: 1px solid #334155;
+}
+.edu-content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px;
+}
+.edu-content h3 {
+  font-size: 13px;
+  color: #fbbf24;
+  margin: 10px 0 6px;
+  font-weight: 600;
+}
+.edu-content h3:first-child { margin-top: 0; }
+.edu-content p {
+  font-size: 12px;
+  color: #cbd5e1;
+  line-height: 1.7;
+  margin-bottom: 6px;
+}
+.edu-content code {
+  background: #0f172a;
+  color: #f472b6;
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-family: "Consolas", monospace;
+}
+.edu-content .tip {
+  background: #1e3a8a40;
+  border-left: 3px solid #3b82f6;
+  padding: 8px 10px;
+  border-radius: 4px;
+  margin: 8px 0;
+  font-size: 11px;
+  color: #cbd5e1;
+  line-height: 1.6;
+}
+.edu-content .warn {
+  background: #78350f40;
+  border-left: 3px solid #fbbf24;
+  padding: 8px 10px;
+  border-radius: 4px;
+  margin: 8px 0;
+  font-size: 11px;
+  color: #fde68a;
+  line-height: 1.6;
+}
+
+/* 空状态 */
+.empty-hint {
+  text-align: center;
+  color: #64748b;
+  margin-top: 60px;
+  font-size: 13px;
+  line-height: 2;
+  padding: 0 20px;
+}
+.empty-hint .big {
+  font-size: 32px;
+  margin-bottom: 10px;
+}
+
+.session-info {
+  padding: 8px 12px;
+  background: #0f172a;
+  font-size: 11px;
+  color: #64748b;
+  border-bottom: 1px solid #334155;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: monospace;
+}
+.session-info .sid { color: #3b82f6; }
+
+/* 滚动条 */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: #1e293b; }
+::-webkit-scrollbar-thumb { background: #475569; border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: #64748b; }
+</style>
+</head>
+<body>
+
+<!-- ========== 顶部标题栏 ========== -->
+<div class="header">
+  <h1>RAG 实战教学</h1>
+  <span class="tag">链路可视化 v4</span>
+  <a class="nav-link" href="/index.html">← 工具调用演示</a>
+</div>
+
+<!-- ========== 主体：三栏 ========== -->
+<div class="main">
+
+  <!-- ===== 左：聊天区 ===== -->
+  <div class="chat-panel">
+    <div class="chat-header">① 提问区</div>
+
+    <div class="quick-questions">
+      <div class="qq-title">试试这些问题（覆盖不同链路）：</div>
+      <button class="qq-btn" onclick="quickAsk('年假有几天')">✅ 知识库有：年假有几天</button>
+      <button class="qq-btn" onclick="quickAsk('出差住宿报销标准是多少')">✅ 知识库有：出差住宿报销标准是多少</button>
+      <button class="qq-btn" onclick="quickAsk('公司附近有什么好吃的餐厅推荐')">⚠️ 越界问题：公司附近餐厅推荐</button>
+      <button class="qq-btn" onclick="quickAsk('Java 的 HashMap 怎么用')">⚠️ 越界问题：Java HashMap</button>
+    </div>
+
+    <div class="session-info">
+      <span>会话: <span class="sid" id="sessionId">(新会话)</span></span>
+      <span id="statusText">就绪</span>
+    </div>
+
+    <div class="chat-messages" id="chatMessages">
+      <div class="empty-hint">
+        <div class="big">💬</div>
+        发送消息后，<br>中间会实时展示完整链路，<br>右侧会同步讲解这一步在做什么。
+      </div>
+    </div>
+
+    <div class="chat-input-area">
+      <input type="text" id="userInput" placeholder="输入问题，回车发送..."
+             onkeydown="if(event.key==='Enter') sendRag()" />
+      <button id="sendBtn" onclick="sendRag()">发送</button>
+    </div>
+  </div>
+
+  <!-- ===== 中：链路追踪 ===== -->
+  <div class="trace-panel">
+    <div class="trace-header">
+      <span>② RAG 链路追踪（后端真实数据）</span>
+      <div class="stats">
+        <div>总耗时: <span id="statTotal">-</span></div>
+        <div>模型调用: <span id="statModel">-</span></div>
+        <div>步数: <span id="statSteps">-</span></div>
+      </div>
+    </div>
+    <div class="trace-content" id="traceContent">
+      <div class="empty-hint">
+        <div class="big">🔬</div>
+        发送消息后，这里会展示后端的完整处理链路：<br>
+        检索 → 相似度计算 → Prompt 注入 → 模型调用
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== 右：教学说明 ===== -->
+  <div class="edu-panel">
+    <div class="edu-header">③ 实战要点（动态更新）</div>
+    <div class="edu-content" id="eduContent">
+      <h3>这个页面是什么</h3>
+      <p>这是一个 <b>RAG 教学页面</b>。左边提问，中间看到后端真实处理过程，右边讲清楚每一步为什么这样做。</p>
+      <h3>三栏分别对应</h3>
+      <p><code>①</code> 用户视角：你问什么、AI 答什么、引用了哪些资料</p>
+      <p><code>②</code> 工程视角：后端一步步做了什么、每步耗时、相似度排行</p>
+      <p><code>③</code> 教学视角：这一步的设计要点和坑</p>
+      <div class="tip">
+        💡 <b>建议第一次先点左上角"年假有几天"</b>，对照中间链路看一遍完整流程，再看右侧的要点说明。
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+/*
+  ================================================================
+  核心逻辑：
+  - sendRag(): 发送问题到 /api/chat/rag
+  - 拿到响应后，用 response.trace 渲染中间的链路追踪
+  - 用响应数据更新右侧的教学说明
+  - 每一步都对应 RagChatService.chat() 中的一个真实步骤
+  ================================================================
+*/
+
+let conversationId = null;
+let traceStepIndex = 0;
+
+// ========== 快捷提问 ==========
+function quickAsk(question) {
+  document.getElementById('userInput').value = question;
+  sendRag();
+}
+
+// ========== 发送 RAG 请求 ==========
+async function sendRag() {
+  const input = document.getElementById('userInput');
+  const question = input.value.trim();
+  if (!question) return;
+
+  input.value = '';
+  document.getElementById('sendBtn').disabled = true;
+  document.getElementById('statusText').textContent = '请求中...';
+
+  // 清空链路区
+  clearTrace();
+
+  // 聊天区显示用户消息
+  appendUserMessage(question);
+
+  // 先加几个"进行中"的步骤（会在响应回来后用真实数据替换）
+  addTraceStep('step-embed', '问题向量化 (Embedding)', 'active',
+    '调用 EmbeddingService.embed()\n' +
+    '  → POST /v1/embeddings → llama.cpp\n' +
+    '  → 把"' + question + '"变成 ' + ' 4096 维向量');
+
+  addTraceStep('step-search', '向量检索 (在 14 个 chunk 中找最相似的)', 'active',
+    '调用 VectorSearchService.search()\n' +
+    '  → 加载全部 chunk 向量\n' +
+    '  → 计算余弦相似度\n' +
+    '  → 过滤相似度 < 0.4 的\n' +
+    '  → 排序取 topK');
+
+  addTraceStep('step-prompt', '组装 RAG System Prompt', 'active',
+    '把检索到的 chunk 拼成【参考资料】\n' +
+    '填入 RAG_SYSTEM_PROMPT 模板的 %s 位置');
+
+  addTraceStep('step-model', '调用大模型生成回答', 'active',
+    'POST /v1/chat/completions\n' +
+    '  model: Qwen3.6-27B-Q3_K_M.gguf\n' +
+    '  temperature: 0.1 (RAG 要精确，不要创造)\n' +
+    '  messages: [system(RAG Prompt), ...历史对话]');
+
+  try {
+    const startTime = Date.now();
+    const response = await fetch('/api/chat/rag', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        conversationId: conversationId,
+        question: question,
+        topK: 3
+      })
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      throw new Error('HTTP ' + response.status + ': ' + errorText);
+    }
+
+    const data = await response.json();
+    const realCost = Date.now() - startTime;
+
+    // 更新会话ID
+    conversationId = data.conversationId;
+    const sidShort = conversationId ? conversationId.substring(0, 8) : '(无)';
+    document.getElementById('sessionId').textContent = sidShort + '...';
+
+    // 用真实 trace 数据重绘链路
+    renderRealTrace(data, question, realCost);
+
+    // 更新右侧教学说明
+    updateEduPanel(data, question);
+
+    // 在聊天区显示 AI 回答
+    appendAiMessage(data.answer, data.references, data.hasReference);
+
+    // 更新顶部统计
+    if (data.trace) {
+      document.getElementById('statTotal').textContent = data.trace.totalCostMs + 'ms';
+      document.getElementById('statModel').textContent = data.trace.modelCallCostMs + 'ms';
+      document.getElementById('statSteps').textContent = data.trace.shortCircuited ? '3 (短路)' : '7';
+    }
+
+  } catch (error) {
+    updateTraceStep('step-model', '请求失败', 'error', error.message);
+    appendAiMessage('❌ 请求失败: ' + error.message, null, false);
+  } finally {
+    document.getElementById('sendBtn').disabled = false;
+    document.getElementById('statusText').textContent = '就绪';
+  }
+}
+
+// ================================================================
+// 用真实 trace 数据重绘链路
+// ================================================================
+function renderRealTrace(data, question, frontendCost) {
+  const t = data.trace;
+  if (!t) return;
+
+  clearTrace();
+
+  // 步骤 1: 问题向量化
+  addTraceStep('step-embed', '问题向量化 (Embedding + 维度截断)', 'success',
+    '调用 EmbeddingService.embedQueryForSearch("' + question + '")\n' +
+    '  → POST http://127.0.0.1:8080/v1/embeddings\n' +
+    '  → 模型原始输出 4096 维\n' +
+    '  → 截断到 ' + t.queryVectorDimension + ' 维（pgvector halfvec 上限）\n' +
+    '  → 编码成 halfvec 字符串 "[0.1,0.2,...]"');
+
+  // 步骤 2: 向量检索 + 相似度排行榜
+  const passedCount = t.allChunkScores ? t.allChunkScores.filter(s => s.passed).length : 0;
+  const detail2 =
+    '调用 VectorSearchService.searchWithTrace()（pgvector HNSW 版）\n' +
+    '  → SET LOCAL hnsw.ef_search = ' + (t.hnswEfSearch || 40) + '\n' +
+    '  → HNSW 索引召回 ' + t.totalChunksCompared + ' 个候选（上限 ' + (t.recallLimit || 20) + '）\n' +
+    '  → 把 distance 换算成 similarity（= 1 − distance）\n' +
+    '  → 过滤阈值 MIN_SIMILARITY = ' + t.minSimilarity + '\n' +
+    '  → 通过过滤: ' + passedCount + ' 个 chunk\n' +
+    '  → 取 topK = ' + t.topK + ' 个';
+
+  addTraceStep('step-search', 'HNSW 向量检索（召回 → 过滤 → topK）', 'success', detail2);
+
+  // 在步骤 2 下方插入相似度排行榜
+  // 注意：HNSW 版的排行榜只展示"召回的候选"，不再是全库所有 chunk。
+  if (t.allChunkScores && t.allChunkScores.length > 0) {
+    appendScoreboard(t.allChunkScores, t.minSimilarity, t.topK);
+  }
+
+  // 步骤 3: 短路 or 继续
+  if (t.shortCircuited) {
+    addTraceStep('step-shortcut', '⚡ 短路：检索无结果，不调大模型', 'shortcut',
+      '所有 chunk 相似度都 < ' + t.minSimilarity + '，没有任何相关资料\n' +
+      '→ 直接返回"未找到"，跳过调大模型\n' +
+      '→ 节省 token 成本');
+
+    updateEduForShortCircuit();
+    return;
+  }
+
+  // 步骤 4: 组装 Prompt
+  const contextLen = t.injectedContext ? t.injectedContext.length : 0;
+  addTraceStep('step-prompt', '组装 RAG System Prompt', 'success',
+    '把检索到的 ' + data.references.length + ' 个 chunk 拼成【参考资料】\n' +
+    '上下文文本长度: ' + contextLen + ' 字符\n' +
+    '填入 RAG_SYSTEM_PROMPT 模板的 %s 位置\n\n' +
+    '--- 注入后的 Prompt（前 300 字）---\n' +
+    (t.injectedContext ? truncate(t.injectedContext, 300) : '(空)'));
+
+  // 步骤 5: 实际发给大模型的 messages
+  let msgDetail = '最终发给大模型的 messages 数组:\n';
+  if (t.messagesSent) {
+    t.messagesSent.forEach((m, i) => {
+      msgDetail += '\n[' + i + '] role=' + m.role + ' (' + m.contentLength + ' 字)\n';
+      msgDetail += '   ' + truncate(m.contentPreview, 100) + '\n';
+    });
+  }
+  addTraceStep('step-messages', '发给大模型的完整 messages', 'success', msgDetail);
+
+  // 步骤 6: 调用大模型
+  addTraceStep('step-model', '调用大模型 (temperature=0.1)', 'success',
+    'POST http://127.0.0.1:8080/v1/chat/completions\n' +
+    '模型耗时: ' + t.modelCallCostMs + 'ms\n' +
+    '返回回答长度: ' + t.answerLength + ' 字\n\n' +
+    '--- 模型回答（前 400 字）---\n' +
+    truncate(data.answer, 400));
+
+  // 步骤 7: 完成
+  addTraceStep('step-done', '完成', 'success',
+    '总耗时: ' + t.totalCostMs + 'ms\n' +
+    '前端感知耗时: ' + frontendCost + 'ms\n' +
+    '引用资料: ' + data.references.length + ' 个 chunk\n\n' +
+    '各步骤耗时明细:\n' +
+    (t.stepTimings ? t.stepTimings.map(s => '  ' + pad(s.name, 14) + ' ' + s.costMs + 'ms').join('\n') : ''));
+
+  // 给每个步骤加上耗时标签
+  if (t.stepTimings) {
+    const stepMap = {
+      'step-embed': '向量检索', 'step-search': '向量检索',
+      'step-prompt': '拼接上下文', 'step-messages': '组装 messages',
+      'step-model': '调用大模型', 'step-done': '总计'
+    };
+    // 直接用 stepTimings 重建标题里的耗时
+  }
+}
+
+// ================================================================
+// 相似度排行榜（横向柱状图）
+// ================================================================
+function appendScoreboard(scores, threshold, topK) {
+  const container = document.getElementById('traceContent');
+  const stepSearch = document.getElementById('trace-step-search');
+  if (!stepSearch) return;
+
+  const board = document.createElement('div');
+  board.className = 'scoreboard';
+  let html = '<div style="font-size:11px;color:#94a3b8;margin-bottom:6px;font-family:\'Microsoft YaHei\';">' +
+    '📊 HNSW 召回的 ' + scores.length + ' 个候选相似度排行（绿=通过阈值，蓝=topK 入选，红=被过滤）</div>';
+
+  scores.forEach((s, idx) => {
+    const isTop = idx < topK;
+    const passed = s.passed;
+    const barClass = isTop ? 'top' : (passed ? 'pass' : '');
+    const tagClass = isTop ? 'top' : (passed ? 'pass' : 'fail');
+    const tagText = isTop ? '注入' : (passed ? '通过' : '过滤');
+    const width = Math.min(100, Math.max(2, s.similarity * 100));
+
+    html +=
+      '<div class="score-row">' +
+      '  <div class="score-name" title="' + escapeAttr(s.source) + '">' + idx + '. ' + escapeHtml(s.source || '') + '</div>' +
+      '  <div class="score-bar-bg"><div class="score-bar ' + barClass + '" style="width:' + width + '%;"></div></div>' +
+      '  <div class="score-val">' + (s.similarity * 100).toFixed(1) + '%</div>' +
+      '  <div class="score-tag ' + tagClass + '">' + tagText + '</div>' +
+      '</div>';
+  });
+
+  // 阈值标记说明
+  html += '<div style="font-size:10px;color:#64748b;margin-top:6px;font-family:\'Microsoft YaHei\';">' +
+    '阈值线: ' + (threshold * 100).toFixed(0) + '% (低于此值的 chunk 不会被注入 Prompt)</div>';
+
+  board.innerHTML = html;
+
+  // 插到 step-search 的内容区里
+  const stepContent = stepSearch.querySelector('.step-content');
+  stepContent.appendChild(board);
+  container.scrollTop = container.scrollHeight;
+}
+
+// ================================================================
+// 右侧教学面板动态更新
+// ================================================================
+function updateEduPanel(data, question) {
+  const edu = document.getElementById('eduContent');
+  const t = data.trace;
+  const passedCount = t.allChunkScores ? t.allChunkScores.filter(s => s.passed).length : 0;
+  const topScore = t.allChunkScores && t.allChunkScores.length > 0 ? t.allChunkScores[0].similarity : 0;
+
+  let html = '';
+
+  html += '<h3>🔍 这次检索的关键数据</h3>';
+  html += '<p>问题向量截断后是 <code>' + t.queryVectorDimension + ' 维</code>（halfvec）<br>' +
+    'HNSW 召回 <code>' + t.totalChunksCompared + '</code> 个候选（上限 ' + (t.recallLimit || 20) + '）<br>' +
+    '相似度最高: <code>' + (topScore * 100).toFixed(1) + '%</code><br>' +
+    '通过阈值(≥' + t.minSimilarity + '): <code>' + passedCount + '</code> 个</p>';
+
+  html += '<h3>🧠 关于 Embedding + 维度截断（步骤 1）</h3>';
+  html += '<p>模型原始输出 <code>4096</code> 维，但 pgvector 的 halfvec HNSW 索引上限 <code>4000</code> 维，所以 Java 侧截断到 <code>' + t.queryVectorDimension + '</code> 维。截断对余弦相似度的影响 &lt; 0.1%。</p>';
+  html += '<div class="tip">💡 halfvec 用 float16（每维 2 字节）比 vector 的 float32（每维 4 字节）省一半存储。百万级知识库能省几十 GB。</div>';
+
+  html += '<h3>📊 HNSW 召回排行榜怎么看</h3>';
+  html += '<p>蓝色 = 选中注入 Prompt 的 topK<br>绿色 = 通过阈值但没入选 topK<br>红色 = 召回了但相似度低于阈值，被过滤掉</p>';
+  html += '<div class="tip">💡 HNSW 版的排行榜只展示<b>召回的候选</b>（默认 20 个），不再是全库所有 chunk。这就是"召回 → 过滤 → topK"三阶段的第一步。</div>';
+
+  if (t.shortCircuited) {
+    html += '<h3>⚡ 这次走了"短路"分支</h3>';
+    html += '<p>检索结果为空 → <b>没有调大模型</b> → 直接返回"未找到"。</p>';
+    html += '<div class="warn">⚠️ 这是省钱的设计：没资料的时候调模型也没用，反而可能让模型瞎编。短路掉既省钱又防幻觉。</div>';
+  } else {
+    html += '<h3>📝 Prompt 注入（步骤 3）</h3>';
+    html += '<p>检索到的资料被拼成【参考资料】，塞进 System Prompt 的 <code>%s</code> 位置。这就是 RAG 的本质：给模型"看"它本来不知道的资料。</p>';
+    html += '<div class="tip">💡 System Prompt 里 5 条规则的作用：规则 1+3 防幻觉，规则 2 让模型诚实承认不知道，规则 4 让回答可追溯。</div>';
+
+    html += '<h3>🤖 为什么 temperature=0.1</h3>';
+    html += '<p>普通聊天用 0.7（要创造性），RAG 用 0.1（要精确稳定）。RAG 的目标是"基于资料回答"，不是"创造性发挥"。</p>';
+    html += '<div class="warn">⚠️ 模型调用是耗时大头（看顶部"模型调用"那栏）。如果只关心检索质量，可以单独用 <code>/api/knowledge/search/debug</code> 调试，不调模型。</div>';
+  }
+
+  html += '<h3>💼 企业实战要点（pgvector 版）</h3>';
+  html += '<p>1. 检索质量 &gt; 模型能力。chunk 切得不好，模型再强也没用<br>' +
+    '2. HNSW 索引只在 <code>ORDER BY embedding &lt;=&gt; ? LIMIT n</code> 时生效，SQL 里加 WHERE 过滤相似度会让索引失效<br>' +
+    '3. 召回 → 过滤 → topK 是标准范式，步骤 6 加 Rerank 会变成召回 → 粗排 → 精排 → topK<br>' +
+    '4. references 字段是合规要求：AI 回答必须可追溯</p>';
+
+  edu.innerHTML = html;
+}
+
+function updateEduForShortCircuit() {
+  // 短路时的教学已在 updateEduPanel 里处理，这里留空
+}
+
+// ================================================================
+// DOM 工具
+// ================================================================
+function appendUserMessage(text) {
+  removeEmptyHint();
+  const div = document.createElement('div');
+  div.className = 'message user';
+  div.innerHTML = '<div class="avatar">你</div><div class="bubble">' + escapeHtml(text) + '</div>';
+  document.getElementById('chatMessages').appendChild(div);
+  scrollToBottom();
+}
+
+function appendAiMessage(text, references, hasRef) {
+  removeEmptyHint();
+  const div = document.createElement('div');
+  div.className = 'message ai';
+  let html = '<div class="avatar">AI</div><div class="bubble">' + escapeHtml(text);
+  if (hasRef && references && references.length > 0) {
+    html += '<div class="references"><div class="ref-title">📎 引用来源 (' + references.length + ' 个 chunk)</div>';
+    references.forEach(r => {
+      html += '<div class="ref-item">' +
+        '<span class="ref-sim">' + (r.similarity * 100).toFixed(1) + '%</span> ' +
+        escapeHtml(r.source) + '<br>' +
+        '<span style="color:#64748b;">' + escapeHtml(r.content) + '</span>' +
+        '</div>';
+    });
+    html += '</div>';
+  }
+  html += '</div>';
+  div.innerHTML = html;
+  document.getElementById('chatMessages').appendChild(div);
+  scrollToBottom();
+}
+
+// ================================================================
+// 链路追踪 DOM
+// ================================================================
+function clearTrace() {
+  document.getElementById('traceContent').innerHTML = '';
+  traceStepIndex = 0;
+}
+
+function addTraceStep(id, title, dotClass, detail) {
+  traceStepIndex++;
+  const container = document.getElementById('traceContent');
+
+  const step = document.createElement('div');
+  step.className = 'trace-step';
+  step.id = 'trace-' + id;
+  step.innerHTML =
+    '<div class="step-line">' +
+    '  <div class="step-dot ' + dotClass + '"></div>' +
+    '  <div class="step-connector"></div>' +
+    '</div>' +
+    '<div class="step-content">' +
+    '  <div class="step-title">' + traceStepIndex + '. ' + escapeHtml(title) + '</div>' +
+    '  <div class="step-detail">' + escapeHtml(detail) + '</div>' +
+    '</div>';
+
+  container.appendChild(step);
+  container.scrollTop = container.scrollHeight;
+}
+
+function updateTraceStep(id, title, dotClass, detail) {
+  const step = document.getElementById('trace-' + id);
+  if (!step) return;
+  const dot = step.querySelector('.step-dot');
+  dot.className = 'step-dot ' + dotClass;
+  step.querySelector('.step-title').textContent = traceStepIndex + '. ' + title;
+  step.querySelector('.step-detail').textContent = detail;
+}
+
+// ================================================================
+// 工具函数
+// ================================================================
+function escapeHtml(text) {
+  if (text == null) return '';
+  const div = document.createElement('div');
+  div.textContent = text;
+  return div.innerHTML;
+}
+function escapeAttr(text) {
+  return escapeHtml(text).replace(/"/g, '&quot;');
+}
+function truncate(text, maxLen) {
+  if (!text) return '';
+  return text.length > maxLen ? text.substring(0, maxLen) + '...' : text;
+}
+function pad(str, len) {
+  str = str || '';
+  while (str.length < len) str += '　';
+  return str.substring(0, len);
+}
+function scrollToBottom() {
+  const el = document.getElementById('chatMessages');
+  el.scrollTop = el.scrollHeight;
+}
+function removeEmptyHint() {
+  document.querySelectorAll('.empty-hint').forEach(e => {
+    if (e.closest('#chatMessages')) e.remove();
+  });
+}
+</script>
+
+</body>
+</html>

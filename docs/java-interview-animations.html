@@ -1,0 +1,2364 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Java 面试题 · 代码与动画演示</title>
+<style>
+  /* ========== 全局样式 ========== */
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; background: #0f1117; color: #e6e6e6; }
+  body { display: flex; overflow: hidden; }
+
+  /* ========== 左侧菜单 ========== */
+  .sidebar { width: 280px; min-width: 280px; background: #161922; border-right: 1px solid #252937; display: flex; flex-direction: column; overflow-y: auto; }
+  .sidebar-header { padding: 22px 20px 16px; border-bottom: 1px solid #252937; }
+  .sidebar-header h1 { font-size: 16px; color: #fff; margin-bottom: 4px; }
+  .sidebar-header p { font-size: 12px; color: #6b7280; line-height: 1.6; }
+  .menu-group { padding: 16px 0 8px; border-bottom: 1px solid #1f2330; }
+  .menu-group-title { padding: 0 20px 8px; font-size: 11px; color: #6b7280; letter-spacing: 1px; text-transform: uppercase; }
+  .menu-item { padding: 10px 20px; font-size: 13px; color: #9ca3af; cursor: pointer; border-left: 3px solid transparent; transition: all .15s; display: flex; align-items: center; gap: 10px; }
+  .menu-item:hover { background: #1f2330; color: #e6e6e6; }
+  .menu-item.active { background: #1a1f2e; color: #60a5fa; border-left-color: #60a5fa; }
+  .menu-item .num { font-size: 11px; color: #4b5563; font-family: monospace; }
+  .menu-item.active .num { color: #60a5fa; }
+
+  /* ========== 右侧主区 ========== */
+  .main { flex: 1; overflow-y: auto; padding: 32px 48px; }
+  .question { display: none; }
+  .question.active { display: block; animation: fadeIn .25s; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+  .q-header { margin-bottom: 24px; padding-bottom: 16px; border-bottom: 1px solid #252937; }
+  .q-tag { display: inline-block; padding: 2px 10px; background: #1e293b; color: #60a5fa; border-radius: 4px; font-size: 11px; margin-bottom: 10px; }
+  .q-title { font-size: 22px; color: #fff; font-weight: 600; margin-bottom: 8px; }
+  .q-subtitle { font-size: 13px; color: #9ca3af; }
+
+  /* ========== 代码块 ========== */
+  .section-title { font-size: 14px; color: #60a5fa; margin: 28px 0 12px; display: flex; align-items: center; gap: 8px; }
+  .section-title::before { content: ""; width: 3px; height: 14px; background: #60a5fa; border-radius: 2px; }
+  pre.code { background: #0d1117; border: 1px solid #1f2330; border-radius: 6px; padding: 18px 20px; overflow-x: auto; font-family: "JetBrains Mono", "Consolas", monospace; font-size: 13px; line-height: 1.65; }
+  pre.code .kw { color: #ff7b72; }
+  pre.code .str { color: #a5d6ff; }
+  pre.code .cmt { color: #8b949e; font-style: italic; }
+  pre.code .num { color: #79c0ff; }
+  pre.code .typ { color: #ffa657; }
+  pre.code .fn { color: #d2a8ff; }
+  pre.code .op { color: #ff7b72; }
+
+  /* ========== 动画区 ========== */
+  .anim-panel { background: #161922; border: 1px solid #252937; border-radius: 8px; padding: 24px; margin-top: 12px; }
+  .anim-controls { display: flex; gap: 10px; margin-bottom: 16px; flex-wrap: wrap; align-items: center; }
+  .btn { padding: 7px 16px; background: #2563eb; color: #fff; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; transition: all .15s; }
+  .btn:hover:not(:disabled) { background: #3b82f6; }
+  .btn.gray { background: #374151; }
+  .btn.gray:hover:not(:disabled) { background: #4b5563; }
+  .btn.warn { background: #b45309; }
+  .btn.warn:hover:not(:disabled) { background: #d97706; }
+  .btn:disabled { background: #1f2937; color: #4b5563; cursor: not-allowed; }
+  .step-info { margin-left: auto; font-size: 12px; color: #9ca3af; font-family: monospace; }
+
+  /* ========== 步骤日志(累积式,替代原 step-desc) ========== */
+  .step-log { background: #0f1117; border: 1px solid #1f2330; border-radius: 6px; padding: 12px 16px; margin-bottom: 20px; font-size: 13px; line-height: 1.7; max-height: 200px; overflow-y: auto; }
+  .step-log:empty::before { content: "（点击右侧按钮开始演示,每一步说明会累积在这里,可随时向上滚动回看）"; color: #4b5563; font-size: 12px; }
+  .step-entry { padding: 8px 12px; margin-bottom: 6px; border-left: 3px solid #374151; background: #161922; border-radius: 0 4px 4px 0; transition: all .2s; }
+  .step-entry:last-child { border-left-color: #60a5fa; background: #1a1f2e; animation: highlightPulse .4s; }
+  .step-entry .step-no { display: inline-block; min-width: 56px; font-size: 11px; color: #60a5fa; font-family: monospace; font-weight: 600; }
+  .step-entry .hl { color: #60a5fa; font-weight: 600; }
+  .step-entry .warn { color: #f59e0b; font-weight: 600; }
+  .step-entry .ok { color: #34d399; font-weight: 600; }
+  @keyframes highlightPulse { 0% { background: #2563eb; } 100% { background: #1a1f2e; } }
+
+  /* ========== HashMap 动画专用 ========== */
+  .hash-bitrow { display: flex; gap: 2px; margin: 6px 0; font-family: monospace; font-size: 12px; }
+  .hash-bit { width: 22px; height: 26px; display: flex; align-items: center; justify-content: center; background: #1f2330; color: #9ca3af; border-radius: 2px; transition: all .3s; }
+  .hash-bit.hi { background: #1e3a5f; color: #60a5fa; }
+  .hash-bit.res { background: #14532d; color: #34d399; }
+  .hash-op { color: #f59e0b; padding: 0 6px; font-size: 14px; line-height: 26px; }
+  .buckets { display: flex; gap: 4px; flex-wrap: wrap; margin: 16px 0; }
+  .bucket { width: 60px; min-height: 50px; background: #1f2330; border: 1px solid #374151; border-radius: 4px; padding: 4px; position: relative; transition: all .3s; }
+  .bucket.highlight { border-color: #60a5fa; box-shadow: 0 0 12px rgba(96,165,250,.4); }
+  .bucket .idx { position: absolute; top: -8px; left: 4px; font-size: 10px; color: #6b7280; background: #161922; padding: 0 4px; }
+  .node { background: #374151; color: #fff; border-radius: 3px; padding: 3px 6px; margin: 2px 0; font-size: 11px; text-align: center; transition: all .3s; }
+  .node.new { background: #2563eb; animation: pop .3s; }
+  .node.tree { background: #7c2d12; }
+  @keyframes pop { from { transform: scale(0); } to { transform: scale(1); } }
+
+  /* ========== 泊松分布图 ========== */
+  .poisson-chart { display: flex; align-items: flex-end; gap: 8px; height: 180px; padding: 20px 10px 30px; border-bottom: 1px solid #374151; border-left: 1px solid #374151; position: relative; margin-top: 12px; }
+  .bar-col { display: flex; flex-direction: column; align-items: center; flex: 1; height: 100%; justify-content: flex-end; position: relative; }
+  .bar { width: 100%; background: linear-gradient(180deg, #3b82f6, #1e40af); border-radius: 3px 3px 0 0; transition: height .8s; position: relative; }
+  .bar.threshold { background: linear-gradient(180deg, #ef4444, #991b1b); }
+  .bar-value { position: absolute; top: -18px; left: 50%; transform: translateX(-50%); font-size: 9px; color: #9ca3af; white-space: nowrap; }
+  .bar-label { position: absolute; bottom: -22px; font-size: 11px; color: #6b7280; }
+
+  /* ========== 三级缓存动画 ========== */
+  .cache-row { display: flex; gap: 20px; margin: 16px 0; align-items: stretch; }
+  .cache-box { flex: 1; background: #1f2330; border: 1px solid #374151; border-radius: 6px; padding: 12px; min-height: 140px; transition: all .3s; }
+  .cache-box.active { border-color: #60a5fa; box-shadow: 0 0 12px rgba(96,165,250,.3); }
+  .cache-title { font-size: 12px; color: #60a5fa; margin-bottom: 8px; font-family: monospace; }
+  .cache-sub { font-size: 10px; color: #6b7280; margin-bottom: 8px; }
+  .bean-chip { display: inline-block; background: #374151; padding: 4px 10px; border-radius: 12px; font-size: 12px; margin: 3px; font-family: monospace; transition: all .3s; }
+  .bean-chip.factory { background: #7c2d12; color: #fed7aa; }
+  .bean-chip.early { background: #78350f; color: #fde68a; }
+  .bean-chip.full { background: #14532d; color: #86efac; }
+  .bean-chip.flying { position: relative; z-index: 10; animation: fly 1s; }
+  @keyframes fly { 0% { transform: scale(1.2); background: #f59e0b; } 100% { transform: scale(1); } }
+  .arrow { font-size: 20px; color: #6b7280; align-self: center; }
+  .cache-beans { min-height: 60px; }
+
+  /* ========== ToolCallingAdvisor 动画 ========== */
+  .react-stage { display: flex; flex-direction: column; align-items: center; gap: 8px; margin: 20px 0; }
+  .react-row { display: flex; gap: 12px; align-items: center; }
+  .react-node { padding: 10px 18px; border-radius: 6px; font-size: 13px; min-width: 110px; text-align: center; transition: all .4s; opacity: .35; }
+  .react-node.active { opacity: 1; transform: scale(1.08); }
+  .react-think { background: #1e3a5f; color: #93c5fd; border: 1px solid #3b82f6; }
+  .react-act { background: #7c2d12; color: #fdba74; border: 1px solid #ea580c; }
+  .react-observe { background: #14532d; color: #86efac; border: 1px solid #16a34a; }
+  .react-user { background: #374151; color: #e5e7eb; border: 1px solid #6b7280; }
+  .react-arrow { color: #6b7280; font-size: 18px; }
+  .react-log { background: #0d1117; border: 1px solid #1f2330; border-radius: 4px; padding: 10px 14px; margin: 6px 0; font-family: monospace; font-size: 12px; line-height: 1.7; min-height: 30px; width: 100%; max-width: 720px; }
+  .react-log .role-user { color: #93c5fd; }
+  .react-log .role-asst { color: #86efac; }
+  .react-log .role-tool { color: #fdba74; }
+
+  /* ========== 通用提示 ========== */
+  .tip { background: #1a1f2e; border-left: 3px solid #f59e0b; padding: 12px 16px; margin: 16px 0; border-radius: 0 4px 4px 0; font-size: 13px; line-height: 1.7; color: #d1d5db; }
+  .tip strong { color: #f59e0b; }
+
+  /* ========== 面试话术卡片 ========== */
+  .script-card { background: #0f1a1f; border: 1px solid #1e3a5f; border-radius: 8px; margin: 0 0 24px; overflow: hidden; }
+  .script-header { padding: 14px 20px; background: #0b1520; cursor: pointer; display: flex; align-items: center; justify-content: space-between; user-select: none; transition: background .15s; }
+  .script-header:hover { background: #11202e; }
+  .script-header-left { display: flex; align-items: center; gap: 10px; }
+  .script-icon { width: 22px; height: 22px; border-radius: 50%; background: #1e3a5f; color: #60a5fa; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700; }
+  .script-title { font-size: 14px; color: #93c5fd; font-weight: 600; }
+  .script-meta { font-size: 11px; color: #6b7280; margin-left: 6px; }
+  .script-toggle { color: #60a5fa; font-size: 12px; transition: transform .2s; }
+  .script-card.collapsed .script-toggle { transform: rotate(-90deg); }
+  .script-body { padding: 20px 24px; border-top: 1px solid #1e3a5f; max-height: 2000px; overflow: hidden; transition: max-height .3s, padding .3s, border .3s; }
+  .script-card.collapsed .script-body { max-height: 0; padding-top: 0; padding-bottom: 0; border-top-color: transparent; }
+  .script-section { margin-bottom: 18px; }
+  .script-section:last-child { margin-bottom: 0; }
+  .script-label { display: inline-block; padding: 2px 9px; border-radius: 3px; font-size: 11px; font-weight: 600; margin-bottom: 8px; letter-spacing: .5px; }
+  .script-label.open { background: #1e3a5f; color: #60a5fa; }
+  .script-label.point { background: #14532d; color: #34d399; }
+  .script-label.close { background: #78350f; color: #fbbf24; }
+  .script-label.hook { background: #7c2d12; color: #fdba74; }
+  .script-text { font-size: 13.5px; line-height: 1.85; color: #d1d5db; padding-left: 10px; border-left: 2px solid #1f2937; }
+  .script-text .kw { color: #60a5fa; font-weight: 600; }
+  .script-text .em { color: #fbbf24; font-weight: 600; }
+  .script-text .ok { color: #34d399; font-weight: 600; }
+  .script-text .quote { color: #a5d6ff; font-style: italic; }
+  .script-text ul { margin: 6px 0 0 8px; padding-left: 16px; }
+  .script-text li { margin: 4px 0; }
+  .script-note { font-size: 11.5px; color: #6b7280; margin-top: 6px; font-style: italic; }
+
+  /* 滚动条美化 */
+  .step-log::-webkit-scrollbar, .main::-webkit-scrollbar, .sidebar::-webkit-scrollbar { width: 8px; }
+  .step-log::-webkit-scrollbar-thumb, .main::-webkit-scrollbar-thumb, .sidebar::-webkit-scrollbar-thumb { background: #374151; border-radius: 4px; }
+  .step-log::-webkit-scrollbar-track, .main::-webkit-scrollbar-track, .sidebar::-webkit-scrollbar-track { background: transparent; }
+
+  /* ========== 通用网格(用于 GC 堆分区、Region 等) ========== */
+  .grid-row { display: flex; gap: 4px; flex-wrap: wrap; margin: 10px 0; }
+  .grid-cell { width: 54px; height: 38px; border-radius: 4px; display: flex; align-items: center; justify-content: center; font-size: 11px; font-family: monospace; transition: all .35s; border: 1px solid #374151; background: #1f2330; color: #9ca3af; position: relative; }
+  .grid-cell.alive { background: #14532d; color: #86efac; border-color: #16a34a; }
+  .grid-cell.dead { background: #1f2330; color: #4b5563; border-color: #374151; opacity: .5; }
+  .grid-cell.scanning { box-shadow: 0 0 12px rgba(245,158,11,.7); border-color: #f59e0b; transform: scale(1.08); }
+  .grid-cell.garbage { background: #7f1d1d; color: #fca5a5; border-color: #dc2626; opacity: .5; }
+  .grid-cell.label { background: transparent; border: none; color: #60a5fa; font-weight: 600; }
+  .grid-cell.region-e { background: #1e3a5f; color: #93c5fd; border-color: #3b82f6; }
+  .grid-cell.region-s { background: #7c2d12; color: #fdba74; border-color: #ea580c; }
+  .grid-cell.region-o { background: #14532d; color: #86efac; border-color: #16a34a; }
+  .grid-cell.region-h { background: #4b5563; color: #e5e7eb; border-color: #6b7280; }
+
+  /* ========== 状态机 / 流程节点 ========== */
+  .flow-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 16px 0; }
+  .flow-node { padding: 10px 16px; border-radius: 6px; font-size: 12px; min-width: 90px; text-align: center; transition: all .4s; opacity: .4; background: #1f2330; border: 1px solid #374151; color: #9ca3af; }
+  .flow-node.active { opacity: 1; transform: scale(1.06); }
+  .flow-arrow { color: #6b7280; font-size: 16px; }
+  .flow-node.lock-free { background: #1f2937; color: #9ca3af; }
+  .flow-node.bias { background: #1e3a5f; color: #93c5fd; border-color: #3b82f6; }
+  .flow-node.light { background: #78350f; color: #fde68a; border-color: #f59e0b; }
+  .flow-node.heavy { background: #7f1d1d; color: #fca5a5; border-color: #ef4444; }
+
+  /* ========== B+ 树 ========== */
+  .btree-level { display: flex; justify-content: center; gap: 18px; margin: 18px 0; position: relative; }
+  .btree-node { border: 2px solid #3b82f6; background: #1e3a5f; border-radius: 6px; padding: 6px 10px; display: flex; gap: 6px; transition: all .35s; min-width: 60px; }
+  .btree-node.highlight { box-shadow: 0 0 14px rgba(96,165,250,.7); transform: scale(1.08); border-color: #60a5fa; }
+  .btree-node.leaf { border-color: #16a34a; background: #14532d; }
+  .btree-key { font-family: monospace; font-size: 13px; color: #fff; padding: 0 4px; }
+  .btree-key.match { background: #f59e0b; color: #000; border-radius: 3px; font-weight: 700; }
+  .btree-links { display: flex; justify-content: center; color: #4b5563; font-size: 18px; margin: -6px 0; }
+
+  /* ========== 表格(执行计划等) ========== */
+  .data-table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 12.5px; }
+  .data-table th { background: #1f2937; color: #60a5fa; padding: 8px 10px; text-align: left; font-weight: 600; border: 1px solid #374151; }
+  .data-table td { padding: 8px 10px; border: 1px solid #1f2930; color: #d1d5db; }
+  .data-table tr.highlight td { background: #1a1f2e; }
+  .data-table .ok { color: #34d399; font-weight: 600; }
+  .data-table .warn { color: #f59e0b; font-weight: 600; }
+  .data-table .bad { color: #ef4444; font-weight: 600; }
+
+  /* ========== 请求流量(Q12 缓存) ========== */
+  .traffic-stage { display: flex; gap: 10px; align-items: center; margin: 16px 0; flex-wrap: wrap; }
+  .traffic-box { padding: 12px 14px; border-radius: 6px; min-width: 90px; text-align: center; border: 1px solid #374151; background: #1f2330; transition: all .3s; }
+  .traffic-box.client { background: #374151; color: #e5e7eb; }
+  .traffic-box.redis { background: #7f1d1d; color: #fca5a5; border-color: #dc2626; }
+  .traffic-box.db { background: #1e3a5f; color: #93c5fd; border-color: #3b82f6; }
+  .traffic-box.filter { background: #4b5563; color: #fde68a; border-color: #f59e0b; }
+  .traffic-box.hit { box-shadow: 0 0 14px rgba(52,211,153,.6); border-color: #34d399; }
+  .traffic-box.miss { box-shadow: 0 0 14px rgba(239,68,68,.6); border-color: #ef4444; }
+  .traffic-arrow { color: #6b7280; font-size: 20px; }
+  .req-pkt { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: #60a5fa; margin: 1px; }
+
+  /* ========== 时序图(Q13 SSE 等) ========== */
+  .seq-stage { display: flex; gap: 30px; margin: 16px 0; align-items: flex-start; min-height: 260px; position: relative; }
+  .seq-lane { flex: 1; min-width: 120px; display: flex; flex-direction: column; align-items: center; }
+  .seq-actor { padding: 6px 14px; border-radius: 6px; font-size: 12px; margin-bottom: 12px; font-weight: 600; }
+  .seq-line { width: 2px; flex: 1; background: #374151; min-height: 180px; position: relative; }
+  .seq-msg { position: absolute; left: 0; right: 0; height: 0; border-top: 2px dashed #60a5fa; transition: opacity .3s; }
+  .seq-msg .seq-label { position: absolute; top: -22px; left: 50%; transform: translateX(-50%); font-size: 10px; color: #60a5fa; background: #161922; padding: 0 6px; white-space: nowrap; }
+  .seq-msg.success { border-top-color: #34d399; }
+  .seq-msg.success .seq-label { color: #34d399; }
+  .seq-msg.fail { border-top-color: #ef4444; }
+  .seq-msg.fail .seq-label { color: #ef4444; }
+
+  /* ========== 分层架构(Q14) ========== */
+  .layer-stack { display: flex; flex-direction: column; gap: 6px; margin: 16px 0; }
+  .layer-row { display: flex; gap: 8px; padding: 10px 14px; border-radius: 6px; border: 1px solid #374151; transition: all .4s; opacity: .5; background: #1f2330; }
+  .layer-row.active { opacity: 1; box-shadow: 0 0 14px rgba(96,165,250,.4); border-color: #60a5fa; }
+  .layer-name { min-width: 140px; font-size: 12px; font-weight: 600; }
+  .layer-desc { flex: 1; font-size: 12px; color: #9ca3af; }
+  .layer-row.active .layer-name { color: #60a5fa; }
+  .layer-work { background: #14532d; color: #86efac; }
+  .layer-summary { background: #78350f; color: #fde68a; }
+  .layer-vector { background: #7c2d12; color: #fdba74; }
+  .layer-profile { background: #1e3a5f; color: #93c5fd; }
+</style>
+</head>
+<body>
+
+<!-- ============ 左侧菜单 ============ -->
+<div class="sidebar">
+  <div class="sidebar-header">
+    <h1>Java 面试题 · 动画演示</h1>
+    <p>代码 + 数学动画 · 纯本地运行<br>左侧菜单选题目,右侧看动画</p>
+  </div>
+
+  <div class="menu-group">
+    <div class="menu-group-title">第一轮 · Java 基础 & JVM</div>
+    <div class="menu-item active" data-q="q1"><span class="num">Q1</span>HashMap 底层 / 红黑树 / 扩容</div>
+    <div class="menu-item" data-q="q2"><span class="num">Q2</span>对象生命周期 / GC Roots</div>
+    <div class="menu-item" data-q="q3"><span class="num">Q3</span>G1 vs CMS 垃圾收集器</div>
+  </div>
+
+  <div class="menu-group">
+    <div class="menu-group-title">第二轮 · 并发</div>
+    <div class="menu-item" data-q="q4"><span class="num">Q4</span>synchronized 锁升级</div>
+    <div class="menu-item" data-q="q5"><span class="num">Q5</span>线程池 7 参数 / 拒绝策略</div>
+    <div class="menu-item" data-q="q6"><span class="num">Q6</span>ThreadLocal 内存泄漏</div>
+  </div>
+
+  <div class="menu-group">
+    <div class="menu-group-title">第三轮 · Spring</div>
+    <div class="menu-item" data-q="q7"><span class="num">Q7</span>三级缓存 / 循环依赖</div>
+    <div class="menu-item" data-q="q8"><span class="num">Q8</span>@Transactional 失效</div>
+    <div class="menu-item" data-q="q9"><span class="num">Q9</span>Spring Boot 自动装配</div>
+  </div>
+
+  <div class="menu-group">
+    <div class="menu-group-title">第四轮 · 数据库 & 中间件</div>
+    <div class="menu-item" data-q="q10"><span class="num">Q10</span>B+ 树索引 / 回表</div>
+    <div class="menu-item" data-q="q11"><span class="num">Q11</span>慢 SQL / explain</div>
+    <div class="menu-item" data-q="q12"><span class="num">Q12</span>缓存穿透/击穿/雪崩</div>
+  </div>
+
+  <div class="menu-group">
+    <div class="menu-group-title">第五轮 · AI Agent</div>
+    <div class="menu-item" data-q="q13"><span class="num">Q13</span>LLM 超时/重试/流式</div>
+    <div class="menu-item" data-q="q14"><span class="num">Q14</span>多轮对话长记忆</div>
+    <div class="menu-item" data-q="q15"><span class="num">Q15</span>ToolCallingAdvisor / ReAct</div>
+  </div>
+
+  <div class="menu-group">
+    <div class="menu-group-title">说明</div>
+    <div style="padding: 0 20px; font-size: 11px; color: #4b5563; line-height: 1.7;">
+      ▸ 完整版(15 题)<br>
+      ▸ 每题:话术 + 代码 + 动画<br>
+      ▸ 动画支持 上一步/下一步/暂停<br>
+      ▸ 步骤说明累积保留,可回看<br>
+      ▸ 双击 html 即可,无需联网
+    </div>
+  </div>
+</div>
+
+<!-- ============ 右侧主区 ============ -->
+<div class="main">
+
+<!-- =============== Q1: HashMap =============== -->
+<div class="question active" id="q1">
+  <div class="q-header">
+    <span class="q-tag">第一轮 · Java 基础</span>
+    <div class="q-title">Q1. HashMap 底层结构、红黑树、扩容机制</div>
+    <div class="q-subtitle">JDK 1.8:数组 + 链表 + 红黑树。本演示覆盖:hash 扰动、桶定位、链表树化、泊松分布。</div>
+  </div>
+
+  <!-- 面试话术 -->
+  <div class="script-card">
+    <div class="script-header">
+      <div class="script-header-left">
+        <div class="script-icon">🗣</div>
+        <div class="script-title">面试话术</div>
+        <span class="script-meta">约 3 分钟 · 口语分点式 · 点此折叠/展开</span>
+      </div>
+      <span class="script-toggle">▼</span>
+    </div>
+    <div class="script-body">
+      <div class="script-section">
+        <span class="script-label open">开场白(怎么起头)</span>
+        <div class="script-text">
+          <span class="quote">「这道题我从三个层面回答:第一是<span class="kw">底层结构</span>,第二是<span class="kw">为什么这么设计</span>,第三是<span class="kw">扩容机制</span>。」</span>
+        </div>
+        <div class="script-note">技巧:先报框架,让面试官知道你有体系,而不是想到哪说到哪。</div>
+      </div>
+
+      <div class="script-section">
+        <span class="script-label point">要点一 · 底层结构</span>
+        <div class="script-text">
+          <span class="quote">「HashMap 在 JDK 1.8 是<span class="kw">数组 + 链表 + 红黑树</span>的结构。put 的时候,先对 key 做一次 hash 扰动——也就是 <span class="kw">hashCode 异或它自己右移 16 位</span>,目的是让高位特征也参与运算。然后用 <span class="kw">(n-1) &amp; hash</span> 定位到数组的桶位,桶空就直接放,有值就比较 key,相同覆盖,不同就尾插到链表。」</span>
+        </div>
+      </div>
+
+      <div class="script-section">
+        <span class="script-label point">要点二 · 为什么这么设计(拉开差距的部分)</span>
+        <div class="script-text">
+          <span class="quote">「这里面有几个细节值得展开:</span>
+          <ul>
+            <li><span class="quote"><span class="em">为什么要扰动?</span>因为容量 n 通常很小(比如 16),(n-1)&amp;hash 只用到低几位,高位特征全被浪费了。扰动后碰撞概率显著下降。</span></li>
+            <li><span class="quote"><span class="em">为什么引入红黑树?</span>hash 碰撞严重时链表查找退化到 O(n),早期甚至有攻击者构造 hash 引发 DoS。红黑树把最坏情况降到 O(log n)。</span></li>
+            <li><span class="quote"><span class="em">为什么阈值偏偏是 8?</span>源码注释算过,在负载因子 0.75 理想 hash 下,一个桶出现 8 个元素的概率约 <span class="kw">6 乘 10 的负 8 次方</span>,几乎不可能发生。所以阈值选 8 是「几乎用不到树化」的兜底防御,退化阈值设 6 而不是 8 是为了<span class="kw">避免在 7、8 之间抖动</span>。</span></li>
+            <li><span class="quote"><span class="em">为什么负载因子是 0.75?</span>空间和时间的折中,且 capacity 乘 0.75 在 2 的幂下是整数,运算高效。</span></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="script-section">
+        <span class="script-label point">要点三 · 扩容机制</span>
+        <div class="script-text">
+          <span class="quote">「扩容触发条件是 <span class="kw">size 大于 capacity 乘 0.75</span>。扩容时容量翻倍,仍然是 2 的幂。元素新位置很巧妙:不用重算 hash,只要看 hash 在新增高位 bit 是 0 还是 1——是 0 就留原位,是 1 就<span class="kw">原位加上旧容量</span>。」</span>
+        </div>
+      </div>
+
+      <div class="script-section">
+        <span class="script-label close">收尾总结</span>
+        <div class="script-text">
+          <span class="quote">「总结一下,HashMap 的设计精髓就是:<span class="ok">用扰动让 hash 分布均匀、用 2 的幂让位运算替代取模、用红黑树兜底极端碰撞、用负载因子平衡时空</span>。」</span>
+        </div>
+      </div>
+
+      <div class="script-section">
+        <span class="script-label hook">【埋钩】主动留给面试官追问的点</span>
+        <div class="script-text">
+          <span class="quote">回答完后可以主动加一句:「其实 HashMap 还有几个点比较有意思,比如 <span class="em">1.7 头插在并发扩容时会形成环导致 CPU 100%,1.8 改尾插解决了</span>;以及<span class="em">并发场景应该用 ConcurrentHashMap</span>。」</span>
+          <div class="script-note">这样面试官大概率会顺着问 ConcurrentHashMap,而这正好是你提前准备好的下一个高价值问题。</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 关键代码 -->
+  <div class="section-title">关键源码(JDK 1.8 java.util.HashMap)</div>
+<pre class="code"><span class="cmt">// ① hash 扰动:让高 16 位参与运算,减少碰撞</span>
+<span class="kw">static final</span> <span class="typ">int</span> <span class="fn">hash</span>(<span class="typ">Object</span> key) {
+    <span class="typ">int</span> h;
+    <span class="kw">return</span> (key == <span class="kw">null</span>) ? <span class="num">0</span> : (h = key.hashCode()) ^ (h &gt;&gt;&gt; <span class="num">16</span>);
+}
+
+<span class="cmt">// ② 桶定位:(n-1) & hash,等价于 hash % n (n 为 2 的幂时)</span>
+<span class="cmt">// 例:n=16 时,n-1=15=0000 1111,只取 hash 低 4 位</span>
+
+<span class="cmt">// ③ 链表树化阈值</span>
+<span class="kw">static final</span> <span class="typ">int</span> TREEIFY_THRESHOLD  = <span class="num">8</span>;  <span class="cmt">// 链表 &gt; 8 且容量 ≥ 64 才树化</span>
+<span class="kw">static final</span> <span class="typ">int</span> UNTREEIFY_THRESHOLD = <span class="num">6</span>;  <span class="cmt">// 树 ≤ 6 退化回链表</span>
+<span class="kw">static final</span> <span class="typ">float</span> DEFAULT_LOAD_FACTOR = <span class="num">0.75f</span>;
+
+<span class="cmt">// ④ 扩容:容量翻倍,元素新位置 = 原位 或 原位 + 旧容量</span>
+<span class="cmt">// 判断依据:hash 的新增高位 bit 是 0 还是 1</span>
+<span class="kw">if</span> ((e.hash &amp; oldCap) == <span class="num">0</span>) {
+    <span class="cmt">// 高位为 0 → 留在原位置</span>
+} <span class="kw">else</span> {
+    <span class="cmt">// 高位为 1 → 原位置 + oldCap</span>
+}</pre>
+
+  <!-- 动画 1:hash 扰动 -->
+  <div class="section-title">动画一:hash 扰动(为什么高低位异或?)</div>
+  <div class="anim-panel">
+    <div class="anim-controls">
+      <button class="btn gray" id="hash-prev" onclick="hashAnim.prev()">◀ 上一步</button>
+      <button class="btn" id="hash-next" onclick="hashAnim.next()">下一步 ▶</button>
+      <button class="btn warn" id="hash-auto" onclick="hashAnim.toggleAuto()">⏩ 自动播放</button>
+      <button class="btn gray" onclick="hashAnim.reset()">↺ 重置</button>
+      <span class="step-info" id="hash-step">第 0 / 3 步</span>
+    </div>
+    <div class="step-log" id="hash-log"></div>
+    <div style="font-family: monospace; font-size: 13px; line-height: 2.2; margin-top: 12px;">
+      <div><span style="color:#9ca3af;">hashCode  (32 bit):</span></div>
+      <div class="hash-bitrow" id="hash-original"></div>
+      <div style="margin: 10px 0;"><span class="hash-op">⊢ 高16位右移16 → XOR 异或 →</span></div>
+      <div><span style="color:#9ca3af;">h &gt;&gt;&gt; 16 (高位移到低位):</span></div>
+      <div class="hash-bitrow" id="hash-shifted"></div>
+      <div style="margin: 14px 0 8px;"><span class="hash-op" style="font-size:18px;">════════ 结果 ════════</span></div>
+      <div><span style="color:#9ca3af;">最终 hash ^ (h&gt;&gt;&gt;16):</span></div>
+      <div class="hash-bitrow" id="hash-result"></div>
+      <div style="margin-top: 14px; color: #6b7280; font-size: 12px;">绿色 4 位 = n=16 时的桶定位依据 (n-1)&hash = 0000 1111</div>
+    </div>
+  </div>
+
+  <!-- 动画 2:put 与树化 -->
+  <div class="section-title">动画二:put 桶定位 + 链表 → 红黑树</div>
+  <div class="anim-panel">
+    <div class="anim-controls">
+      <button class="btn gray" id="bucket-prev" onclick="bucketAnim.prev()">◀ 撤销上一次</button>
+      <button class="btn" id="bucket-next" onclick="bucketAnim.put()">+ 放入一个元素</button>
+      <button class="btn gray" onclick="bucketAnim.reset()">↺ 重置</button>
+      <span class="step-info" id="bucket-info">桶数:8 · 元素:0</span>
+    </div>
+    <div class="step-log" id="bucket-log"></div>
+    <div class="buckets" id="buckets"></div>
+    <div class="tip"><strong>注意:</strong>本演示刻意构造全部命中同一桶的场景,实际 HashMap 由于扰动 + 泊松分布,单桶 8 个元素的概率约 0.00000006(见下方泊松图)。</div>
+  </div>
+
+  <!-- 动画 3:泊松分布 -->
+  <div class="section-title">动画三:泊松分布(为什么树化阈值是 8?)</div>
+  <div class="anim-panel">
+    <div class="step-log" id="poisson-log"></div>
+    <div class="anim-controls">
+      <button class="btn" id="poisson-draw" onclick="poissonAnim.draw()">▶ 画分布图</button>
+      <button class="btn gray" onclick="poissonAnim.reset()">↺ 重置</button>
+    </div>
+    <div class="poisson-chart" id="poisson-chart"></div>
+    <div style="margin-top: 16px; font-size: 12px; color: #9ca3af; line-height: 1.7;">
+      公式:<span style="font-family: monospace; color: #60a5fa;">P(k) = (λ<sup>k</sup> · e<sup>-λ</sup>) / k!</span>,λ ≈ 0.5<br>
+      <span style="color: #ef4444;">红色柱(k=8):概率约 6 × 10<sup>-8</sup></span>,几乎不可能发生 → 阈值选 8 是为了「几乎用不到树化」做兜底防御。
+    </div>
+  </div>
+</div>
+
+<!-- =============== Q2: JVM 对象生命周期 + GC Roots =============== -->
+<div class="question" id="q2">
+  <div class="q-header">
+    <span class="q-tag">第一轮 · Java 基础</span>
+    <div class="q-title">Q2. 对象从创建到回收 + GC Roots</div>
+    <div class="q-subtitle">演示:对象在堆中的分配 → 可达性分析扫描 → 不可达对象回收的全过程。</div>
+  </div>
+
+  <div class="script-card">
+    <div class="script-header">
+      <div class="script-header-left"><div class="script-icon">🗣</div><div class="script-title">面试话术</div><span class="script-meta">约 3 分钟 · 点此折叠/展开</span></div>
+      <span class="script-toggle">▼</span>
+    </div>
+    <div class="script-body">
+      <div class="script-section">
+        <span class="script-label open">开场白</span>
+        <div class="script-text"><span class="quote">「这道题我分三块:<span class="kw">对象的生命周期</span>、<span class="kw">可达性分析和 GC Roots</span>、<span class="kw">为什么不用引用计数</span>。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点一 · 对象生命周期</span>
+        <div class="script-text"><span class="quote">「一个对象从创建到回收:<span class="kw">创建时</span>先类加载检查,再分配内存——根据堆是否规整,用<span class="em">指针碰撞</span>或<span class="em">空闲列表</span>;然后内存清零、设置对象头(存 Class 元信息、hash、GC 分代年龄),最后执行 init 构造方法。<span class="kw">回收时</span>先经过可达性分析判为不可达,如果重写了 finalize 且没被调过,会放进 F-Queue 由 Finalizer 线程执行一次,然后真正回收。」</span></div>
+        <div class="script-note">技巧:finalize 这个细节很多人不知道,提一句能加分,但要点出「官方不推荐用,Java 9 已废弃」。</div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点二 · 可达性分析 & GC Roots</span>
+        <div class="script-text"><span class="quote">「JVM 从一组叫 <span class="kw">GC Roots</span> 的对象出发,顺着引用链往下搜,不在任何引用链上的对象就是可回收的。GC Roots 主要有这几类:<span class="em">虚拟机栈里局部变量引用的对象</span>(方法里 new 的)、<span class="em">方法区里类的静态属性引用的</span>、<span class="em">常量引用的</span>、<span class="em">本地方法栈 JNI 引用的</span>,还有 <span class="em">被 synchronized 持有的对象</span>。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点三 · 引用计数 vs 可达性</span>
+        <div class="script-text"><span class="quote">「为什么不用引用计数?因为<span class="em">解决不了循环引用</span>——A 引用 B、B 引用 A,两个计数都不为 0,但它们对外早就没人引用了。可达性分析从 Roots 出发,这种孤立环自然扫不到,会被正确回收。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label close">收尾</span>
+        <div class="script-text"><span class="quote">「一句话:JVM 用<span class="ok">可达性分析</span>判断存活、用 GC Roots 作为搜索起点、用分代回收提升效率。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label hook">【埋钩】</span>
+        <div class="script-text"><span class="quote">「补充:Java 还有<span class="em">四种引用级别</span>——强、软、弱、虚。软引用做缓存、弱引用是 ThreadLocal 的 key、虚引用做回收通知。」</span><div class="script-note">顺势引到 ThreadLocal(Q6)。</div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section-title">动画:堆中对象的可达性分析扫描</div>
+  <div class="anim-panel">
+    <div class="anim-controls">
+      <button class="btn gray" id="gc2-prev" onclick="gc2.prev()">◀ 上一步</button>
+      <button class="btn" id="gc2-next" onclick="gc2.next()">下一步 ▶</button>
+      <button class="btn warn" id="gc2-auto" onclick="gc2.toggleAuto()">⏩ 自动播放</button>
+      <button class="btn gray" onclick="gc2.reset()">↺ 重置</button>
+      <span class="step-info" id="gc2-step">第 0 / 4 步</span>
+    </div>
+    <div class="step-log" id="gc2-log"></div>
+    <div style="font-size:12px;color:#6b7280;margin:8px 0;">🟢=存活(在引用链上) · 🔴=垃圾(不可达) · 🟡=正在扫描</div>
+    <div class="grid-row" id="gc2-heap"></div>
+    <div style="margin-top:12px; font-size:12px; color:#9ca3af;">
+      <div id="gc2-roots" style="margin-bottom:6px;"><b style="color:#60a5fa;">GC Roots:</b> <span style="color:#4b5563;">(扫描后显示)</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- =============== Q3: G1 vs CMS =============== -->
+<div class="question" id="q3">
+  <div class="q-header">
+    <span class="q-tag">第一轮 · Java 基础</span>
+    <div class="q-title">Q3. G1 vs CMS 垃圾收集器</div>
+    <div class="q-subtitle">演示:CMS 物理分代 vs G1 Region 划分,以及停顿时间差异。</div>
+  </div>
+
+  <div class="script-card">
+    <div class="script-header">
+      <div class="script-header-left"><div class="script-icon">🗣</div><div class="script-title">面试话术</div><span class="script-meta">约 3 分钟 · 点此折叠/展开</span></div>
+      <span class="script-toggle">▼</span>
+    </div>
+    <div class="script-body">
+      <div class="script-section">
+        <span class="script-label open">开场白</span>
+        <div class="script-text"><span class="quote">「这块我从<span class="kw">两者核心差异</span>、<span class="kw">G1 的工作机制</span>、<span class="kw">生产怎么选</span>三个角度讲。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点一 · 核心差异</span>
+        <div class="script-text"><span class="quote">「<span class="kw">CMS</span> 是标记-清除算法,老年代有碎片,物理分代,适合小堆,6G 以下;<span class="kw">G1</span> 把堆切成 2048 个 Region,每个 1 到 32 兆,逻辑分代,用复制算法,天然没有碎片,适合 6G 以上大堆。JDK 9 开始默认 G1,JDK 14 直接移除了 CMS。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点二 · G1 机制</span>
+        <div class="script-text"><span class="quote">「G1 最有意思的是<span class="em">可预测停顿</span>。用户设一个 MaxGCPauseMillis,比如 200 毫秒,G1 会根据每个 Region 的垃圾比例和历史耗时,挑出性价比最高的一组 Region 组成<span class="kw">回收集合 CSet</span>去回收,而不是全堆扫。这就是 Garbage First 的名字来源——垃圾多的优先。」</span></div>
+        <div class="script-note">技巧:点一句「MaxGCPauseMillis 不是越小越好」,这是真实踩坑点。</div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点三 · 生产选型</span>
+        <div class="script-text"><span class="quote">「现在生产基本无脑 G1。如果对延迟要求极端,比如交易系统要几毫秒停顿,才上 <span class="kw">ZGC</span>——着色指针加读屏障,STW 能控制在 10 毫秒以内,即使堆到几个 T 也不退化。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label close">收尾</span>
+        <div class="script-text"><span class="quote">「一句话:<span class="ok">CMS 是上一代方案,G1 是现代标配,ZGC 是未来</span>。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label hook">【埋钩】</span>
+        <div class="script-text"><span class="quote">「MaxGCPauseMillis 这个参数有坑——<span class="em">设太小会让 G1 缩小 CSet,老年代涨得快,最终触发 Full GC</span>,反而更糟。一般 200 毫秒合理,别低于 100。」</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section-title">动画:CMS 物理分代 vs G1 Region 划分</div>
+  <div class="anim-panel">
+    <div class="anim-controls">
+      <button class="btn gray" id="gc3-prev" onclick="gc3.prev()">◀ 上一步</button>
+      <button class="btn" id="gc3-next" onclick="gc3.next()">下一步 ▶</button>
+      <button class="btn gray" onclick="gc3.reset()">↺ 重置</button>
+      <span class="step-info" id="gc3-step">第 0 / 3 步</span>
+    </div>
+    <div class="step-log" id="gc3-log"></div>
+    <div style="margin-top:12px;">
+      <div style="font-size:13px;color:#9ca3af;margin-bottom:6px;">CMS:物理连续分代</div>
+      <div class="grid-row" id="gc3-cms"></div>
+      <div style="font-size:13px;color:#9ca3af;margin: 16px 0 6px;">G1:逻辑分代,Region 切分(可设停顿目标)</div>
+      <div class="grid-row" id="gc3-g1"></div>
+      <div style="margin-top:14px; display:flex; gap:12px; font-size:11px;">
+        <span style="background:#1e3a5f;color:#93c5fd;padding:3px 8px;border-radius:10px;">■ Eden</span>
+        <span style="background:#7c2d12;color:#fdba74;padding:3px 8px;border-radius:10px;">■ Survivor</span>
+        <span style="background:#14532d;color:#86efac;padding:3px 8px;border-radius:10px;">■ Old</span>
+        <span style="background:#4b5563;color:#e5e7eb;padding:3px 8px;border-radius:10px;">■ Humongous</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- =============== Q4: synchronized 锁升级 =============== -->
+<div class="question" id="q4">
+  <div class="q-header">
+    <span class="q-tag">第二轮 · 并发</span>
+    <div class="q-title">Q4. synchronized 锁升级:偏向 → 轻量 → 重量</div>
+    <div class="q-subtitle">演示:Mark Word 状态如何随竞争程度逐级升级,且单向不可逆。</div>
+  </div>
+
+  <div class="script-card">
+    <div class="script-header">
+      <div class="script-header-left"><div class="script-icon">🗣</div><div class="script-title">面试话术</div><span class="script-meta">约 3 分钟 · 点此折叠/展开</span></div>
+      <span class="script-toggle">▼</span>
+    </div>
+    <div class="script-body">
+      <div class="script-section">
+        <span class="script-label open">开场白</span>
+        <div class="script-text"><span class="quote">「这道题先讲<span class="kw">synchronized 和 ReentrantLock 的区别</span>,再讲<span class="kw">1.6 之后的锁升级</span>,这是 synchronized 性能优化的核心。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点一 · sync vs ReentrantLock</span>
+        <div class="script-text"><span class="quote">「区别主要有:synchronized 是 JVM 关键字基于 Monitor,自动释放,非公平,不可中断;ReentrantLock 是 JDK 类基于 AQS,必须手动 unlock 放 finally,可公平、可中断、可超时 tryLock、支持多个 Condition。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点二 · 锁升级(本题重点)</span>
+        <div class="script-text"><span class="quote">「1.6 之后 synchronized 引入了锁升级,记录在对象头的 Mark Word 里。<span class="kw">第一级偏向锁</span>:第一个线程进来,把自己的线程 ID 写进 Mark Word,下次同一线程进来直接比对 ID,连 CAS 都不用——适合单线程反复进出。<span class="kw">第二级轻量级锁</span>:出现第二个线程竞争,撤销偏向,CAS 把 Mark Word 指向栈帧里的锁记录,失败就自旋。<span class="kw">第三级重量级锁</span>:自旋超过阈值还没拿到,升级为重量级锁,指向 c++ 的 ObjectMonitor,没抢到的线程 park 挂起,由操作系统调度,开销大。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点三 · 关键细节</span>
+        <div class="script-text"><span class="quote">「升级是<span class="em">单向不可逆</span>的。另外 <span class="em">JDK 15 默认禁用了偏向锁</span>——争议大、维护成本高、现代应用收益小,所以新项目这块可以弱化。自旋锁适合锁占用时间短的场景,占用久了反而浪费 CPU。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label close">收尾</span>
+        <div class="script-text"><span class="quote">「一句话:<span class="ok">锁升级是 JVM 在「无竞争→轻度竞争→激烈竞争」三种状态下,用递增的成本换取递减的性能损耗</span>。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label hook">【埋钩】</span>
+        <div class="script-text"><span class="quote">「这里能引出<span class="em">AQS</span>——ReentrantLock 的底层,一个 state 变量加一个 CLH 双向等待队列,CAS 抢锁。这是并发包的基石。」</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section-title">动画:Mark Word 锁状态升级</div>
+  <div class="anim-panel">
+    <div class="anim-controls">
+      <button class="btn gray" id="lock-prev" onclick="lockAnim.prev()">◀ 上一步</button>
+      <button class="btn" id="lock-next" onclick="lockAnim.next()">下一步 ▶</button>
+      <button class="btn warn" id="lock-auto" onclick="lockAnim.toggleAuto()">⏩ 自动播放</button>
+      <button class="btn gray" onclick="lockAnim.reset()">↺ 重置</button>
+      <span class="step-info" id="lock-step">第 0 / 4 步</span>
+    </div>
+    <div class="step-log" id="lock-log"></div>
+    <div class="flow-row" id="lock-flow" style="justify-content:center;">
+      <div class="flow-node lock-free" id="lf-free">无锁</div>
+      <span class="flow-arrow">→</span>
+      <div class="flow-node bias" id="lf-bias">偏向锁</div>
+      <span class="flow-arrow">→</span>
+      <div class="flow-node light" id="lf-light">轻量级锁<br><span style="font-size:10px;">CAS+自旋</span></div>
+      <span class="flow-arrow">→</span>
+      <div class="flow-node heavy" id="lf-heavy">重量级锁<br><span style="font-size:10px;">OS调度park</span></div>
+    </div>
+    <div style="text-align:center;color:#6b7280;font-size:11px;margin-top:8px;">↑ 升级单向不可逆 · JDK 15 默认禁用偏向锁</div>
+  </div>
+</div>
+
+<!-- =============== Q5: 线程池 =============== -->
+<div class="question" id="q5">
+  <div class="q-header">
+    <span class="q-tag">第二轮 · 并发</span>
+    <div class="q-title">Q5. ThreadPoolExecutor 七参数 + 拒绝策略</div>
+    <div class="q-subtitle">演示:任务提交后「核心线程→队列→非核心线程→拒绝策略」的流转顺序。</div>
+  </div>
+
+  <div class="script-card">
+    <div class="script-header">
+      <div class="script-header-left"><div class="script-icon">🗣</div><div class="script-title">面试话术</div><span class="script-meta">约 4 分钟 · 点此折叠/展开</span></div>
+      <span class="script-toggle">▼</span>
+    </div>
+    <div class="script-body">
+      <div class="script-section">
+        <span class="script-label open">开场白</span>
+        <div class="script-text"><span class="quote">「这道题我讲三块:<span class="kw">七个参数</span>、<span class="kw">任务流转顺序</span>、<span class="kw">为什么阿里规距禁用 Executors</span>。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点一 · 七个参数</span>
+        <div class="script-text"><span class="quote">「<span class="kw">corePoolSize</span> 核心线程数,即使空闲也保留;<span class="kw">maximumPoolSize</span> 最大线程数;<span class="kw">keepAliveTime</span> 非核心线程空闲存活时间;<span class="kw">unit</span> 时间单位;<span class="kw">workQueue</span> 任务队列,阻塞队列;<span class="kw">threadFactory</span> 线程工厂,给线程起名、设 daemon;<span class="kw">handler</span> 拒绝策略。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点二 · 任务流转顺序(关键!)</span>
+        <div class="script-text"><span class="quote">「很多人会答错这点。正确顺序是:<span class="kw">第一步</span>,线程数小于 corePoolSize,直接新建核心线程执行;<span class="kw">第二步</span>,核心满了,任务入队列;<span class="kw">第三步</span>,队列也满了,才会新建非核心线程,直到 maximumPoolSize;<span class="kw">第四步</span>,队列和 max 都满了,触发拒绝策略。<span class="em">注意:队列优先于非核心线程</span>,这跟很多人直觉相反。」</span></div>
+        <div class="script-note">技巧:强调「队列优先于非核心线程」,这是高频反直觉考点。</div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点三 · 四种拒绝策略</span>
+        <div class="script-text"><span class="quote">「<span class="kw">AbortPolicy</span> 默认,抛 RejectedExecutionException;<span class="kw">CallerRunsPolicy</span> 谁提交谁执行,有反压效果,生产常用;<span class="kw">DiscardPolicy</span> 默默丢;<span class="kw">DiscardOldestPolicy</span> 丢队列最老的再 submit 当前。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点四 · 为什么禁用 Executors</span>
+        <div class="script-text"><span class="quote">「<span class="em">newFixedThreadPool</span> 队列是 LinkedBlockingQueue,默认 Integer.MAX_VALUE,无界,任务堆积会 OOM;<span class="em">newCachedThreadPool</span> maxPoolSize 是 Integer.MAX_VALUE,无限创建线程也会 OOM。所以阿里规距要求必须用 ThreadPoolExecutor 手动构造,可控队列长度和最大线程。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点五 · 调优经验</span>
+        <div class="script-text"><span class="quote">「CPU 密集型 core ≈ N+1,IO 密集型 core ≈ 2N。更精确的公式是 <span class="kw">N × (1 + 等待时间/计算时间)</span>。实战上要配合监控动态调,比如美团那套动态参数中心。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label close">收尾</span>
+        <div class="script-text"><span class="quote">「一句话:<span class="ok">线程池 = 核心线程兜底 + 队列缓冲 + 非核心线程救场 + 拒绝策略保命</span>。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label hook">【埋钩】</span>
+        <div class="script-text"><span class="quote">「这里能引到 <span class="em">Tomcat 的线程池改了这个流程</span>——它先扩到 max 再入队列,跟 JDK 原生相反,因为 Web 场景要快速响应。这个细节很多人不知道。」</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section-title">动画:任务流转全过程(逐步提交)</div>
+  <div class="anim-panel">
+    <div class="anim-controls">
+      <button class="btn gray" id="tp-prev" onclick="tpAnim.prev()">◀ 上一步</button>
+      <button class="btn" id="tp-next" onclick="tpAnim.submit()">+ 提交一个任务</button>
+      <button class="btn warn" id="tp-auto" onclick="tpAnim.toggleAuto()">⏩ 自动播放</button>
+      <button class="btn gray" onclick="tpAnim.reset()">↺ 重置</button>
+      <span class="step-info" id="tp-info">核心:0/2 · 队列:0/2 · 非核心:0/2</span>
+    </div>
+    <div class="step-log" id="tp-log"></div>
+    <div class="traffic-stage" style="margin-top:16px;">
+      <div class="traffic-box client" style="min-width:auto;padding:8px 12px;">📥 新任务</div>
+      <span class="traffic-arrow">→</span>
+      <div style="display:flex;flex-direction:column;gap:8px;flex:1;">
+        <div style="font-size:11px;color:#9ca3af;">① 核心线程(core=2)</div>
+        <div class="grid-row" id="tp-core" style="margin:0;"></div>
+        <div style="font-size:11px;color:#9ca3af;margin-top:6px;">② 队列(queue=2)</div>
+        <div class="grid-row" id="tp-queue" style="margin:0;"></div>
+        <div style="font-size:11px;color:#9ca3af;margin-top:6px;">③ 非核心线程(max-core=2)</div>
+        <div class="grid-row" id="tp-noncore" style="margin:0;"></div>
+        <div style="font-size:11px;color:#9ca3af;margin-top:6px;">④ 拒绝策略</div>
+        <div id="tp-reject" style="font-size:12px;color:#4b5563;padding:6px;">(未触发)</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- =============== Q6: ThreadLocal =============== -->
+<div class="question" id="q6">
+  <div class="q-header">
+    <span class="q-tag">第二轮 · 并发</span>
+    <div class="q-title">Q6. ThreadLocal 原理 + 内存泄漏 + InheritableThreadLocal</div>
+    <div class="q-subtitle">演示:ThreadLocalMap 的弱引用 key + 强引用 value 如何泄漏,以及 TTL 如何在线程池传递。</div>
+  </div>
+
+  <div class="script-card">
+    <div class="script-header">
+      <div class="script-header-left"><div class="script-icon">🗣</div><div class="script-title">面试话术</div><span class="script-meta">约 3 分钟 · 点此折叠/展开</span></div>
+      <span class="script-toggle">▼</span>
+    </div>
+    <div class="script-body">
+      <div class="script-section">
+        <span class="script-label open">开场白</span>
+        <div class="script-text"><span class="quote">「这道题我分三块:<span class="kw">数据结构原理</span>、<span class="kw">内存泄漏怎么产生怎么避免</span>、<span class="kw">线程池场景的 TTL</span>。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点一 · 数据结构(反直觉)</span>
+        <div class="script-text"><span class="quote">「很多人以为 ThreadLocal 是把线程当 key 存东西——<span class="em">正好相反</span>。实际上是每个 Thread 对象里有一个字段叫 threadLocals,类型是 ThreadLocalMap。set 的时候,是<span class="kw">当前线程的 ThreadLocalMap 以 ThreadLocal 对象本身作为 key 来 put</span>。所以数据是存在每个线程自己内部的,天然线程隔离。」</span></div>
+        <div class="script-note">技巧:「很多人以为...正好相反」这种表达能立刻展示你懂底层。</div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点二 · 内存泄漏(本题重点)</span>
+        <div class="script-text"><span class="quote">「ThreadLocalMap 的 Entry 里,<span class="kw">key 是 ThreadLocal 的弱引用,value 是强引用</span>。如果外部对 ThreadLocal 的强引用没了,GC 时 key 被回收变 null,但 value 还被 Entry 强引用着。在线程池场景,Thread 对象长生命周期常驻,这个 value 永远回收不了——这就是泄漏。<span class="ok">唯一解:用完必 remove()</span>,尤其是线程池场景。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点三 · InheritableThreadLocal 的局限</span>
+        <div class="script-text"><span class="quote">「InheritableThreadLocal 解决了父子线程传递——父线程创建子线程那一刻,把值拷贝过去。<span class="em">但线程池场景失效</span>,因为线程池的线程早就建好了,提交任务时已经没法继承。<span class="kw">阿里开源的 TransmittableThreadLocal(TTL)</span> 是正解:它装饰了 Runnable 和线程池,在 submit 时捕获主线程上下文,run 时塞进工作线程,run 完清理。全链路追踪的 traceId 就是这么传的。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label close">收尾</span>
+        <div class="script-text"><span class="quote">「一句话:<span class="ok">ThreadLocal 用弱引用 key 缓解泄漏但治不了根,remove 才是终极方案;线程池传上下文必须上 TTL</span>。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label hook">【埋钩】</span>
+        <div class="script-text"><span class="quote">「在我做的 AI Agent 项目里,<span class="em">HTTP 请求触发的对话,用户 ID 和 traceId 在异步线程池调大模型时就必须用 TTL,否则 traceId 丢,全链路日志就断了</span>。」</span><div class="script-note">把话题引到 AI Agent 项目(第五轮),体现串场能力。</div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section-title">动画:内存泄漏链 + TTL 在线程池的传递</div>
+  <div class="anim-panel">
+    <div class="anim-controls">
+      <button class="btn gray" id="tl-prev" onclick="tlAnim.prev()">◀ 上一步</button>
+      <button class="btn" id="tl-next" onclick="tlAnim.next()">下一步 ▶</button>
+      <button class="btn warn" id="tl-auto" onclick="tlAnim.toggleAuto()">⏩ 自动播放</button>
+      <button class="btn gray" onclick="tlAnim.reset()">↺ 重置</button>
+      <span class="step-info" id="tl-step">第 0 / 4 步</span>
+    </div>
+    <div class="step-log" id="tl-log"></div>
+    <div style="font-family:monospace;font-size:12.5px;line-height:2;margin-top:12px;background:#0d1117;padding:16px;border-radius:6px;border:1px solid #1f2330;">
+      <div id="tl-chain"></div>
+    </div>
+  </div>
+</div>
+
+<!-- =============== Q7: 三级缓存 =============== -->
+<div class="question" id="q7">
+  <div class="q-header">
+    <span class="q-tag">第三轮 · Spring</span>
+    <div class="q-title">Q7. Spring 三级缓存与循环依赖</div>
+    <div class="q-subtitle">场景:A 依赖 B,B 依赖 A。本演示逐步展示三级缓存如何解决单例 setter 注入的循环依赖。</div>
+  </div>
+
+  <!-- 面试话术 -->
+  <div class="script-card">
+    <div class="script-header">
+      <div class="script-header-left">
+        <div class="script-icon">🗣</div>
+        <div class="script-title">面试话术</div>
+        <span class="script-meta">约 4 分钟 · 口语分点式 · 点此折叠/展开</span>
+      </div>
+      <span class="script-toggle">▼</span>
+    </div>
+    <div class="script-body">
+      <div class="script-section">
+        <span class="script-label open">开场白(怎么起头)</span>
+        <div class="script-text">
+          <span class="quote">「这道题我分四块讲:第一,<span class="kw">三级缓存分别放什么</span>;第二,<span class="kw">循环依赖的解决流程</span>;第三,<span class="kw">为什么必须是三级,而不是两级</span>;第四,<span class="kw">哪些场景解决不了</span>。」</span>
+        </div>
+        <div class="script-note">技巧:四级框架把最难的「为什么三级」单独拎出来,这是本题的真正考点。</div>
+      </div>
+
+      <div class="script-section">
+        <span class="script-label point">要点一 · 三级缓存分别放什么</span>
+        <div class="script-text">
+          <span class="quote">「Spring 的 DefaultSingletonBeanRegistry 里维护了三个 Map:</span>
+          <ul>
+            <li><span class="quote"><span class="kw">一级 singletonObjects</span>:放完整的成品单例,已经走完全部生命周期的。</span></li>
+            <li><span class="quote"><span class="kw">二级 earlySingletonObjects</span>:放早期引用,实例化了但还没初始化,而且可能是已经被代理的对象。</span></li>
+            <li><span class="quote"><span class="kw">三级 singletonFactories</span>:放的是 ObjectFactory,一个工厂,调它才会真正产出早期引用。</span></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="script-section">
+        <span class="script-label point">要点二 · 解决流程(A 依赖 B,B 依赖 A)</span>
+        <div class="script-text">
+          <span class="quote">「这个流程我顺着讲一遍:<span class="kw">第一步</span>,实例化 A 之后,Spring 立刻把 A 的 ObjectFactory 放进三级缓存,这时 A 还是半成品。<span class="kw">第二步</span>,A 进入属性填充,发现要注入 B,就转去创建 B,同样把 B 的 ObjectFactory 也放进三级。<span class="kw">第三步</span>,B 填充属性时发现要注入 A——关键来了:B 去 getSingleton 查 A,一级空、二级空、<span class="em">三级找到了 A 的工厂</span>。<span class="kw">第四步</span>,调工厂的 getObject 方法产出 A 的早期引用,把 A 升到二级缓存、从三级移除。<span class="kw">第五步</span>,B 拿到 A,完成自己的初始化,进入一级缓存;然后 A 也完成初始化,也进入一级。<span class="ok">循环依赖就此解决。</span>」</span>
+        </div>
+        <div class="script-note">技巧:这段配合右边的动画一起看,记忆点最牢。面试时可以用手指比划「工厂→早期→成品」的流动。</div>
+      </div>
+
+      <div class="script-section">
+        <span class="script-label point">要点三 · 为什么三级,而不是两级(本题真正考点)</span>
+        <div class="script-text">
+          <span class="quote">「这才是这道题的核心。如果只用两级缓存,那么 Bean 一实例化就必须<span class="em">立刻</span>判断要不要生成代理、生成什么样的代理。但 Spring 的设计是「<span class="kw">代理应该在初始化后才生成</span>」,由 postProcessAfterInitialization 触发。三级缓存的 ObjectFactory 是一个<span class="em">懒生成</span>机制——只有真正发生循环依赖时,才调 getObject 创建代理;没有循环依赖就永远不调,代理按原节奏在初始化后生成。这就既解决了引用环,又不破坏 Spring 的 AOP 设计。」</span>
+        </div>
+      </div>
+
+      <div class="script-section">
+        <span class="script-label point">要点四 · 哪些场景解决不了</span>
+        <div class="script-text">
+          <span class="quote">「三级缓存只能解决<span class="kw">单例 + setter 注入</span>的循环依赖。<span class="em">构造器注入</span>解决不了,因为实例化阶段就需要依赖,这时 Bean 还没进缓存;<span class="em">prototype 作用域</span>也解决不了,Spring 不会缓存原型 Bean;另外 <span class="em">@Async 标注的 Bean</span> 出现循环依赖也会报错。」</span>
+        </div>
+      </div>
+
+      <div class="script-section">
+        <span class="script-label close">收尾总结</span>
+        <div class="script-text">
+          <span class="quote">「一句话总结:三级缓存的本质是用 <span class="ok">ObjectFactory 工厂延迟生成代理</span>,在「暴露早期引用」和「代理生成时机」之间找到了平衡。」</span>
+        </div>
+      </div>
+
+      <div class="script-section">
+        <span class="script-label hook">【埋钩】主动留给面试官追问的点</span>
+        <div class="script-text">
+          <span class="quote">答完后可以加一句:「其实 Spring 4.3 之后,<span class="em">构造器注入的循环依赖 Spring 启动时会直接报错</span>,这跟 setter 注入的处理策略是不一样的;另外 <span class="em">@Lazy 注解</span>也能打破循环依赖,原理是注入一个代理而不是真实对象。」</span>
+          <div class="script-note">这两个延伸点都是高频追问,主动递钩子能主导面试节奏。</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section-title">关键源码(DefaultSingletonBeanRegistry)</div>
+<pre class="code"><span class="cmt">// 三级缓存 —— Spring 解决单例循环依赖的核心数据结构</span>
+
+<span class="cmt">// 一级:完整的成品单例(已经走完全部生命周期)</span>
+<span class="kw">private final</span> <span class="typ">Map</span>&lt;<span class="typ">String</span>, <span class="typ">Object</span>&gt; singletonObjects = <span class="kw">new</span> <span class="typ">ConcurrentHashMap</span>&lt;&gt;(<span class="num">256</span>);
+
+<span class="cmt">// 二级:早期引用(已实例化、未初始化,可能已被代理)</span>
+<span class="kw">private final</span> <span class="typ">Map</span>&lt;<span class="typ">String</span>, <span class="typ">Object</span>&gt; earlySingletonObjects = <span class="kw">new</span> <span class="typ">ConcurrentHashMap</span>&lt;&gt;(<span class="num">16</span>);
+
+<span class="cmt">// 三级:ObjectFactory 工厂(调它才会真正产生早期引用)</span>
+<span class="kw">private final</span> <span class="typ">Map</span>&lt;<span class="typ">String</span>, <span class="typ">ObjectFactory</span>&lt;?&gt;&gt; singletonFactories = <span class="kw">new</span> <span class="typ">HashMap</span>&lt;&gt;(<span class="num">16</span>);
+
+<span class="cmt">// 获取单例:从一级 → 二级 → 三级(工厂)依次查找</span>
+<span class="kw">protected</span> <span class="typ">Object</span> <span class="fn">getSingleton</span>(<span class="typ">String</span> beanName, <span class="typ">boolean</span> allowEarlyReference) {
+    <span class="typ">Object</span> singletonObject = <span class="kw">this</span>.singletonObjects.<span class="fn">get</span>(beanName);       <span class="cmt">// ① 先查一级</span>
+    <span class="kw">if</span> (singletonObject == <span class="kw">null</span> &amp;&amp; isSingletonCurrentlyInCreation(beanName)) {
+        singletonObject = <span class="kw">this</span>.earlySingletonObjects.<span class="fn">get</span>(beanName); <span class="cmt">// ② 再查二级</span>
+        <span class="kw">if</span> (singletonObject == <span class="kw">null</span> &amp;&amp; allowEarlyReference) {
+            <span class="typ">ObjectFactory</span>&lt;?&gt; singletonFactory = <span class="kw">this</span>.singletonFactories.<span class="fn">get</span>(beanName); <span class="cmt">// ③ 最后查三级</span>
+            <span class="kw">if</span> (singletonFactory != <span class="kw">null</span>) {
+                singletonObject = singletonFactory.<span class="fn">getObject</span>();      <span class="cmt">// ④ 调工厂产出早期引用</span>
+                <span class="kw">this</span>.earlySingletonObjects.<span class="fn">put</span>(beanName, singletonObject); <span class="cmt">// ⑤ 升到二级</span>
+                <span class="kw">this</span>.singletonFactories.<span class="fn">remove</span>(beanName);   <span class="cmt">// ⑥ 移出三级</span>
+            }
+        }
+    }
+    <span class="kw">return</span> singletonObject;
+}</pre>
+
+  <div class="section-title">动画:循环依赖解决全过程(单步播放)</div>
+  <div class="anim-panel">
+    <div class="anim-controls">
+      <button class="btn gray" id="cache-prev" onclick="cacheAnim.prev()">◀ 上一步</button>
+      <button class="btn" id="cache-next" onclick="cacheAnim.next()">下一步 ▶</button>
+      <button class="btn warn" id="cache-auto" onclick="cacheAnim.toggleAuto()">⏩ 自动播放</button>
+      <button class="btn gray" onclick="cacheAnim.reset()">↺ 重置</button>
+      <span class="step-info" id="cache-step">第 0 / 8 步</span>
+    </div>
+    <div class="step-log" id="cache-log"></div>
+
+    <div style="display:flex; gap:12px; margin: 16px 0; font-size: 12px;">
+      <div style="background:#374151; padding:4px 10px; border-radius:12px;">■ 灰 = ObjectFactory(三级)</div>
+      <div style="background:#78350f; padding:4px 10px; border-radius:12px; color:#fde68a;">■ 棕 = 早期引用(二级)</div>
+      <div style="background:#14532d; padding:4px 10px; border-radius:12px; color:#86efac;">■ 绿 = 完整单例(一级)</div>
+    </div>
+
+    <div class="cache-row">
+      <div class="cache-box" id="cache-l1">
+        <div class="cache-title">一级 · singletonObjects</div>
+        <div class="cache-sub">完整成品 Bean</div>
+        <div class="cache-beans" id="l1-beans"></div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="cache-box" id="cache-l2">
+        <div class="cache-title">二级 · earlySingletonObjects</div>
+        <div class="cache-sub">早期引用(可能代理)</div>
+        <div class="cache-beans" id="l2-beans"></div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="cache-box" id="cache-l3">
+        <div class="cache-title">三级 · singletonFactories</div>
+        <div class="cache-sub">ObjectFactory 工厂</div>
+        <div class="cache-beans" id="l3-beans"></div>
+      </div>
+    </div>
+
+    <div class="tip" id="cache-tip"><strong>为什么三级不能是两级?</strong>因为 ObjectFactory 是「懒生成代理」——只有真正发生循环依赖时,才调 getObject() 创建代理对象。如果直接二级,所有 Bean 一上来就被强制代理,违反 Spring「代理应在初始化后才生成」的设计。</div>
+  </div>
+</div>
+
+<!-- =============== Q8: @Transactional 失效 =============== -->
+<div class="question" id="q8">
+  <div class="q-header">
+    <span class="q-tag">第三轮 · Spring</span>
+    <div class="q-title">Q8. @Transactional 失效场景 & 自调用根因</div>
+    <div class="q-subtitle">演示:同类内 A 方法调 B 方法,@Transactional 标在 B 上,因 this 调用绕过代理而失效。</div>
+  </div>
+
+  <div class="script-card">
+    <div class="script-header">
+      <div class="script-header-left"><div class="script-icon">🗣</div><div class="script-title">面试话术</div><span class="script-meta">约 3 分钟 · 点此折叠/展开</span></div>
+      <span class="script-toggle">▼</span>
+    </div>
+    <div class="script-body">
+      <div class="script-section">
+        <span class="script-label open">开场白</span>
+        <div class="script-text"><span class="quote">「这道题我把<span class="kw">失效的六大场景</span>列一遍,然后重点讲<span class="kw">自调用失效的根因和解法</span>,因为这是生产最常踩的坑。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点一 · 六大失效场景</span>
+        <div class="script-text">
+          <span class="quote">「主要有六种:</span>
+          <ul>
+            <li><span class="quote"><span class="em">方法非 public</span>:AOP 默认只代理 public 方法。</span></li>
+            <li><span class="quote"><span class="em">自调用</span>:同类里 A 调 B,this.B() 不走代理。</span></li>
+            <li><span class="quote"><span class="em">异常被 catch 吃掉</span>:不抛异常自然不回滚。</span></li>
+            <li><span class="quote"><span class="em">异常类型不对</span>:默认只回滚 RuntimeException 和 Error,checked 异常要加 rollbackFor。</span></li>
+            <li><span class="quote"><span class="em">引擎不支持</span>:比如 MyISAM 没事务。</span></li>
+            <li><span class="quote"><span class="em">对象没被 Spring 管理</span>:new 出来的,或标在 final/static 方法上。</span></li>
+          </ul>
+        </div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点二 · 自调用根因(本题重点)</span>
+        <div class="script-text"><span class="quote">「Spring 事务是基于<span class="kw">AOP 动态代理</span>实现的,事务通知织入在代理对象上。外部调用时,拿到的是代理对象,经过拦截;但同一个类里 A 方法调 B 方法,用的是 <span class="em">this.B()</span>,this 是目标对象本身,不是代理对象,<span class="kw">直接绕过了代理拦截</span>,所以 B 上的 @Transactional 形同虚设。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点三 · 三种解法</span>
+        <div class="script-text"><span class="quote">「<span class="kw">解法一</span>:把 B 方法拆到另一个类,通过注入调用。<span class="kw">解法二</span>:注入自己——@Autowired private XxxService self,然后 self.B()。Spring 4.3 解决了自注入的循环依赖。<span class="kw">解法三</span>:用 AopContext.currentProxy() 拿到当前代理对象,需要开启 @EnableAspectJAutoProxy(exposeProxy=true)。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label close">收尾</span>
+        <div class="script-text"><span class="quote">「一句话:<span class="ok">@Transactional 失效的本质是「代理没被经过」——不管是因为访问修饰符、自调用还是没被 Spring 管理</span>。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label hook">【埋钩】</span>
+        <div class="script-text"><span class="quote">「还能引到 <span class="em">事务传播行为</span>——REQUIRED 默认、REQUIRES_NEW 开独立事务、NESTED 用保存点。比如日志记录要 REQUIRES_NEW,即使业务回滚日志也要落库。」</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section-title">动画:外部调用 vs 自调用,代理拦截差异</div>
+  <div class="anim-panel">
+    <div class="anim-controls">
+      <button class="btn gray" id="tx-prev" onclick="txAnim.prev()">◀ 上一步</button>
+      <button class="btn" id="tx-next" onclick="txAnim.next()">下一步 ▶</button>
+      <button class="btn warn" id="tx-auto" onclick="txAnim.toggleAuto()">⏩ 自动播放</button>
+      <button class="btn gray" onclick="txAnim.reset()">↺ 重置</button>
+      <span class="step-info" id="tx-step">第 0 / 5 步</span>
+    </div>
+    <div class="step-log" id="tx-log"></div>
+    <div class="flow-row" id="tx-flow" style="justify-content:center;align-items:flex-start;">
+      <div class="flow-node" id="tx-caller" style="min-width:80px;">外部调用者</div>
+      <span class="flow-arrow" id="tx-a1">→</span>
+      <div class="flow-node" id="tx-proxy" style="min-width:90px;background:#1e3a5f;color:#93c5fd;border-color:#3b82f6;">代理对象<br><span style="font-size:10px;">@Transactional 拦截</span></div>
+      <span class="flow-arrow" id="tx-a2">→</span>
+      <div class="flow-node" id="tx-target-a" style="min-width:90px;">目标对象<br><span style="font-size:10px;">method A</span></div>
+      <span class="flow-arrow" id="tx-a3">→</span>
+      <div class="flow-node" id="tx-target-b" style="min-width:90px;">method B<br><span style="font-size:10px;">@Transactional</span></div>
+    </div>
+    <div id="tx-verdict" style="margin-top:16px;text-align:center;font-size:13px;padding:10px;border-radius:6px;"></div>
+  </div>
+</div>
+
+<!-- =============== Q9: Spring Boot 自动装配 =============== -->
+<div class="question" id="q9">
+  <div class="q-header">
+    <span class="q-tag">第三轮 · Spring</span>
+    <div class="q-title">Q9. Spring Boot 自动装配原理</div>
+    <div class="q-subtitle">演示:@EnableAutoConfiguration → 加载 imports 文件 → @Conditional 过滤 → 装配 Bean。</div>
+  </div>
+
+  <div class="script-card">
+    <div class="script-header">
+      <div class="script-header-left"><div class="script-icon">🗣</div><div class="script-title">面试话术</div><span class="script-meta">约 3 分钟 · 点此折叠/展开</span></div>
+      <span class="script-toggle">▼</span>
+    </div>
+    <div class="script-body">
+      <div class="script-section">
+        <span class="script-label open">开场白</span>
+        <div class="script-text"><span class="quote">「这道题我从<span class="kw">入口和流程</span>、<span class="kw">Conditional 机制</span>、<span class="kw">结合我项目里的 Spring AI</span>三个角度讲。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点一 · 入口和加载流程</span>
+        <div class="script-text"><span class="quote">「入口是 @SpringBootApplication 上的 @EnableAutoConfiguration。它通过 @Import 引入了 <span class="kw">AutoConfigurationImportSelector</span>。这个选择器的 selectImports 方法会调 SpringFactoriesLoader 扫描所有 jar 包下的配置文件——<span class="em">2.7 之前是 spring.factories,2.7 之后改成 META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports</span>。把 key 为 EnableAutoConfiguration 的所有配置类(几百个)收集起来。」</span></div>
+        <div class="script-note">技巧:点出「2.7 前后的文件变化」体现你跟进了版本演进,不是凭老记忆。</div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点二 · Conditional 过滤</span>
+        <div class="script-text"><span class="quote">「几百个配置类不会全部生效,要经过 @Conditional 过滤:<span class="kw">@ConditionalOnClass</span> 类路径有某个类才生效;<span class="kw">@ConditionalOnMissingBean</span> 容器里没有这个 Bean 才生效——这就是「用户自定义优先」;<span class="kw">@ConditionalOnProperty</span> 配置里有某个 key 才生效。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点三 · 项目体现(结合 Spring AI)</span>
+        <div class="script-text"><span class="quote">「我项目里引入 spring-ai-openai-spring-boot-starter,本质就是它声明了 OpenAiChatModelAutoConfiguration,类路径有 OpenAiApi 类就自动装配一个 OpenAiChatModel Bean。我在 yml 里配 spring.ai.openai.api-key,就是通过 @ConfigurationProperties 绑定。所以才能「引依赖 + 配 yml 就能用」。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label close">收尾</span>
+        <div class="script-text"><span class="quote">「一句话:<span class="ok">自动装配 = SPI 加载候选 + Conditional 按需生效 + 用户优先覆盖</span>,实现约定大于配置。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label hook">【埋钩】</span>
+        <div class="script-text"><span class="quote">「这里能引到 <span class="em">SPI 机制</span>——不只是 Spring,Dubbo、JDBC DriverManager 都用 SPI,本质都是「按接口找实现」。「另外我可以自己写一个 starter——定义 AutoConfiguration.imports,用 ConditionalOnMissingBean 让用户可覆盖。」</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section-title">动画:自动装配加载与过滤流程</div>
+  <div class="anim-panel">
+    <div class="anim-controls">
+      <button class="btn gray" id="ac-prev" onclick="acAnim.prev()">◀ 上一步</button>
+      <button class="btn" id="ac-next" onclick="acAnim.next()">下一步 ▶</button>
+      <button class="btn warn" id="ac-auto" onclick="acAnim.toggleAuto()">⏩ 自动播放</button>
+      <button class="btn gray" onclick="acAnim.reset()">↺ 重置</button>
+      <span class="step-info" id="ac-step">第 0 / 4 步</span>
+    </div>
+    <div class="step-log" id="ac-log"></div>
+    <div style="margin-top:16px;">
+      <div style="font-size:12px;color:#9ca3af;margin-bottom:6px;">候选配置类(扫描 imports 文件,共 5 个示例):</div>
+      <div class="grid-row" id="ac-candidates"></div>
+      <div style="font-size:12px;color:#9ca3af;margin: 14px 0 6px;">Conditional 过滤后真正装配的:</div>
+      <div class="grid-row" id="ac-active"></div>
+    </div>
+  </div>
+</div>
+
+<!-- =============== Q10: B+ 树索引 =============== -->
+<div class="question" id="q10">
+  <div class="q-header">
+    <span class="q-tag">第四轮 · 数据库</span>
+    <div class="q-title">Q10. InnoDB 索引:B+ 树 / 聚簇索引 / 回表 / 覆盖索引</div>
+    <div class="q-subtitle">演示:在 B+ 树上走等值查询 → 命中叶子节点 → 是否需要回表的差异。</div>
+  </div>
+
+  <div class="script-card">
+    <div class="script-header">
+      <div class="script-header-left"><div class="script-icon">🗣</div><div class="script-title">面试话术</div><span class="script-meta">约 4 分钟 · 点此折叠/展开</span></div>
+      <span class="script-toggle">▼</span>
+    </div>
+    <div class="script-body">
+      <div class="script-section">
+        <span class="script-label open">开场白</span>
+        <div class="script-text"><span class="quote">「这道题我分四块:<span class="kw">为什么用 B+ 树</span>、<span class="kw">聚簇索引 vs 二级索引</span>、<span class="kw">回表和覆盖索引</span>、<span class="kw">建索引的实战经验</span>。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点一 · 为什么是 B+ 树</span>
+        <div class="script-text"><span class="quote">「B 树的非叶子节点也存数据,导致单节点能放的 key 少,树更高,磁盘 IO 多。B+ 树只有叶子存数据,非叶子只放索引,<span class="kw">扇出更大</span>——一个 16K 的页能放上千个 key,3 层就能存千万级数据,IO 次数等于树高。另外 B+ 树叶子之间是<span class="kw">双向链表</span>,范围查询 between、order by 直接顺着走,O(1) 起步。红黑树是二叉的,树高远高于 B+,磁盘 IO 爆炸。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点二 · 聚簇 vs 二级</span>
+        <div class="script-text"><span class="quote">「<span class="kw">聚簇索引</span>:叶子节点存完整行数据,InnoDB 主键索引就是,一张表只有一个。没主键的话 InnoDB 选第一个唯一非空索引,再没有就生成隐藏 row_id。<span class="kw">二级索引</span>:叶子只存索引列值 + 主键值,要拿主键再回聚簇索引查。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点三 · 回表与覆盖索引</span>
+        <div class="script-text"><span class="quote">「<span class="kw">回表</span>:用二级索引查到主键,再去聚簇索引查完整行,多一次 IO。<span class="kw">覆盖索引</span>:查询需要的列都在二级索引里,不用回表,explain 的 Extra 显示 Using index。所以建联合索引要把 select、where、order by 涉及的列都覆盖进去。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点四 · 实战经验</span>
+        <div class="script-text"><span class="quote">「高频 where、order by、join on 的列建索引;联合索引遵循<span class="em">最左前缀</span>,区分度高的列放前面;索引列别做函数运算——where date(create_time)='x' 会让索引失效,要改区间写法。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label close">收尾</span>
+        <div class="script-text"><span class="quote">「一句话:<span class="ok">B+ 树用大扇出降树高、用叶子链表支持范围查,聚簇管行数据、二级靠回表补全</span>。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label hook">【埋钩】</span>
+        <div class="script-text"><span class="quote">「这里能引到 <span class="em">索引下推 ICP</span>(5.6 引入)和 <span class="em">MRR 优化</span>,以及最左前缀在 InnoDB 里其实有「索引跳跃扫描」的优化。」</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section-title">动画:B+ 树等值查询 + 回表对比</div>
+  <div class="anim-panel">
+    <div class="anim-controls">
+      <button class="btn gray" id="bt-prev" onclick="btAnim.prev()">◀ 上一步</button>
+      <button class="btn" id="bt-next" onclick="btAnim.next()">下一步 ▶</button>
+      <button class="btn gray" onclick="btAnim.reset()">↺ 重置</button>
+      <span class="step-info" id="bt-step">第 0 / 4 步</span>
+    </div>
+    <div class="step-log" id="bt-log"></div>
+    <div style="margin-top:16px;">
+      <div style="text-align:center;font-size:12px;color:#9ca3af;margin-bottom:4px;">二级索引 B+ 树(索引列 idx_age)</div>
+      <div class="btree-level" id="bt-root"></div>
+      <div class="btree-links">↓</div>
+      <div class="btree-level" id="bt-leaf"></div>
+      <div style="text-align:center;font-size:11px;color:#6b7280;margin:6px 0;">叶子节点 ↔ 双向链表 ↔</div>
+      <div id="bt-result" style="margin-top:12px;text-align:center;font-size:13px;padding:10px;border-radius:6px;background:#1f2330;"></div>
+    </div>
+  </div>
+</div>
+
+<!-- =============== Q11: 慢 SQL + explain =============== -->
+<div class="question" id="q11">
+  <div class="q-header">
+    <span class="q-tag">第四轮 · 数据库</span>
+    <div class="q-title">Q11. 慢 SQL 排查 & explain 解读</div>
+    <div class="q-subtitle">演示:同一条 SQL 加索引前后的 explain 差异(type、key、rows、Extra 的变化)。</div>
+  </div>
+
+  <div class="script-card">
+    <div class="script-header">
+      <div class="script-header-left"><div class="script-icon">🗣</div><div class="script-title">面试话术</div><span class="script-meta">约 3 分钟 · 点此折叠/展开</span></div>
+      <span class="script-toggle">▼</span>
+    </div>
+    <div class="script-body">
+      <div class="script-section">
+        <span class="script-label open">开场白</span>
+        <div class="script-text"><span class="quote">「这道题我讲三块:<span class="kw">排查路径</span>、<span class="kw">explain 关键字段</span>、<span class="kw">优化顺序</span>。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点一 · 排查路径</span>
+        <div class="script-text"><span class="quote">「三步:先开慢查询日志 slow_query_log=ON、long_query_time=1 秒;再用 <span class="kw">pt-query-digest</span> 分析出 TOP SQL;最后对这个 SQL 跑 explain 看执行计划。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点二 · explain 四个关键字段</span>
+        <div class="script-text"><span class="quote">「<span class="kw">type</span>:访问类型,从好到坏 system > const > eq_ref > ref > range > index > ALL,生产至少要到 range 或 ref,ALL 全表扫描必须优化。<span class="kw">key</span>:实际用的索引,NULL 表示没走索引。<span class="kw">rows</span>:预估扫描行数,越小越好。<span class="kw">Extra</span>:Using index 是覆盖索引最好,Using filesort 和 Using temporary 是危险信号,要优化 order by 和 group by。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点三 · 优化顺序</span>
+        <div class="script-text"><span class="quote">「先看有没有索引、走没走;再看有没有 filesort 或 temporary,调字段顺序;再看 rows 大不大,加联合索引覆盖;最后看 SQL 本身——避免 select 星号、避免大 IN、深分页用游标 where id 大于 last_id limit n。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label close">收尾</span>
+        <div class="script-text"><span class="quote">「一句话:<span class="ok">explain 四字段——type 看扫描方式、key 看走没走索引、rows 看代价、Extra 看有没有额外开销</span>。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label hook">【埋钩】</span>
+        <div class="script-text"><span class="quote">「深分页 limit 1000000,10 特别慢,可以用<span class="em">游标分页 where id > last_id order by id limit 10</span>,或者<span class="em">延迟关联</span>先查主键再 join。」</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section-title">动画:同一条 SQL 加索引前后的 explain 对比</div>
+  <div class="anim-panel">
+    <div class="anim-controls">
+      <button class="btn gray" id="ex-prev" onclick="exAnim.prev()">◀ 上一步</button>
+      <button class="btn" id="ex-next" onclick="exAnim.next()">下一步 ▶</button>
+      <button class="btn gray" onclick="exAnim.reset()">↺ 重置</button>
+      <span class="step-info" id="ex-step">第 0 / 3 步</span>
+    </div>
+    <div class="step-log" id="ex-log"></div>
+    <div style="font-family:monospace;font-size:12px;color:#a5d6ff;background:#0d1117;padding:10px 14px;border-radius:4px;margin:12px 0;">SQL: SELECT name, age FROM users WHERE age = 25;</div>
+    <div id="ex-table-wrapper" style="margin-top:8px;"></div>
+  </div>
+</div>
+
+<!-- =============== Q12: 缓存穿透/击穿/雪崩 =============== -->
+<div class="question" id="q12">
+  <div class="q-header">
+    <span class="q-tag">第四轮 · 中间件</span>
+    <div class="q-title">Q12. 缓存穿透 / 击穿 / 雪崩</div>
+    <div class="q-subtitle">演示:三种缓存异常下,请求如何打到 DB,以及各自的解决方案。</div>
+  </div>
+
+  <div class="script-card">
+    <div class="script-header">
+      <div class="script-header-left"><div class="script-icon">🗣</div><div class="script-title">面试话术</div><span class="script-meta">约 3 分钟 · 点此折叠/展开</span></div>
+      <span class="script-toggle">▼</span>
+    </div>
+    <div class="script-body">
+      <div class="script-section">
+        <span class="script-label open">开场白</span>
+        <div class="script-text"><span class="quote">「这三个概念容易混,我从<span class="kw">触发条件、危害、解决方案</span>三个维度分别讲。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点一 · 穿透</span>
+        <div class="script-text"><span class="quote">「查一个<span class="em">根本不存在</span>的数据,缓存和 DB 都没有,每次请求都穿透到 DB。一般是恶意攻击。解法:缓存空值设短过期;或者<span class="kw">布隆过滤器</span>前置过滤——不存在一定不存在,可能误判但不会漏判。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点二 · 击穿</span>
+        <div class="script-text"><span class="quote">「一个<span class="em">热点 key 突然过期</span>的瞬间,海量并发请求同时打 DB。区别于穿透:穿透是数据不存在,击穿是数据存在但缓存刚失效。解法:<span class="kw">互斥锁</span>——只放一个请求查 DB 回写缓存,其他等待;或者热点 key 永不过期,后台异步刷新。」</span></div>
+        <div class="script-note">技巧:强调「穿透 vs 击穿的区别」——存在性差异,这是面试官爱追问的区分点。</div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点三 · 雪崩</span>
+        <div class="script-text"><span class="quote">「<span class="em">大量 key 同时过期</span>或 Redis 整个挂了,DB 瞬间压力爆。解法:过期时间加随机数避免同时失效;Redis 集群高可用;多级缓存(本地 Caffeine + Redis);加限流熔断兜底。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label close">收尾</span>
+        <div class="script-text"><span class="quote">「一句话记忆:<span class="ok">穿透查没有、击穿是热点刚过期、雪崩是批量过期或 Redis 挂</span>。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label hook">【埋钩】</span>
+        <div class="script-text"><span class="quote">「互斥锁的实现细节:<span class="em">set key value NX PX timeout</span> 加锁,value 用 UUID 防误删,释放用 Lua 脚本保证原子性。布隆过滤器可以用 Redisson 的 RBloomFilter 做分布式版本。」</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section-title">动画:三种缓存异常的请求流量</div>
+  <div class="anim-panel">
+    <div class="anim-controls">
+      <button class="btn" onclick="cache12Anim.show('penetrate')">▶ 穿透</button>
+      <button class="btn" onclick="cache12Anim.show('break')">▶ 击穿</button>
+      <button class="btn" onclick="cache12Anim.show('avalanche')">▶ 雪崩</button>
+      <button class="btn gray" onclick="cache12Anim.reset()">↺ 重置</button>
+      <span class="step-info" id="c12-step"></span>
+    </div>
+    <div class="step-log" id="c12-log"></div>
+    <div class="traffic-stage" id="c12-flow" style="margin-top:16px;">
+      <div class="traffic-box client">客户端<br><div id="c12-reqs" style="margin-top:4px;"></div></div>
+      <span class="traffic-arrow">→</span>
+      <div class="traffic-box redis" id="c12-redis">Redis</div>
+      <span class="traffic-arrow">→</span>
+      <div class="traffic-box db" id="c12-db">MySQL</div>
+    </div>
+    <div id="c12-solution" style="margin-top:16px;font-size:13px;padding:12px 16px;border-radius:6px;background:#1a1f2e;display:none;"></div>
+  </div>
+</div>
+
+<!-- =============== Q13: LLM 超时/重试/流式 =============== -->
+<div class="question" id="q13">
+  <div class="q-header">
+    <span class="q-tag">第五轮 · AI Agent</span>
+    <div class="q-title">Q13. AI Agent 调用大模型:超时、重试、流式</div>
+    <div class="q-subtitle">演示:调用 LLM 的超时分层、可重试 vs 不可重试异常、SSE 流式返回时序。</div>
+  </div>
+
+  <div class="script-card">
+    <div class="script-header">
+      <div class="script-header-left"><div class="script-icon">🗣</div><div class="script-title">面试话术</div><span class="script-meta">约 4 分钟 · 点此折叠/展开</span></div>
+      <span class="script-toggle">▼</span>
+    </div>
+    <div class="script-body">
+      <div class="script-section">
+        <span class="script-label open">开场白</span>
+        <div class="script-text"><span class="quote">「这道题我会把<span class="kw">调大模型当成一次普通的 RPC/HTTP 调用</span>来讲生产化设计,涵盖超时、重试、流式、降级限流四个方面。」</span></div>
+        <div class="script-note">技巧:点出「当成普通 RPC 来做生产化」——体现你有架构思维,而不是只盯着 AI 新概念。</div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点一 · 超时分层</span>
+        <div class="script-text"><span class="quote">「必须分层设:连接超时 connectTimeout 几秒;读取超时 readTimeout 要设长,因为 LLM 生成慢,30 到 60 秒。Spring AI 用 RestClient 或 WebClient,通过 RestClientConfigurer 配。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点二 · 重试策略</span>
+        <div class="script-text"><span class="quote">「<span class="kw">关键:区分可重试和不可重试异常</span>。可重试的是网络抖动、429 限流、5xx 服务端错;不可重试的是 400 参数错、401 鉴权失败——重试也是错。用 Spring Retry 的 @Retryable 加 @Recover,指数退避 1 秒、2 秒、4 秒,重试 3 次。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点三 · 流式 SSE</span>
+        <div class="script-text"><span class="quote">「大模型是逐 token 输出的,用 SSE 推给前端。Spring AI 2.0 的 chatModel.stream 返回 Flux ChatResponse;Controller 用 produces = MediaType.TEXT_EVENT_STREAM_VALUE,前端用 EventSource 监听。<span class="em">流式的价值是首 token 延迟低,用户体验好</span>。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点四 · 降级与限流</span>
+        <div class="script-text"><span class="quote">「主模型挂了降级到备用模型——主 OpenAI 备通义千问,用 Resilience4j 熔断。令牌桶限流防成本失控。超长上下文要分片、滑动窗口、摘要压缩。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label close">收尾</span>
+        <div class="script-text"><span class="quote">「一句话:<span class="ok">调 LLM = 超时分层 + 异常分类重试 + SSE 流式 + 多模型降级 + 限流兜底</span>,本质和做高可用 RPC 一样。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label hook">【埋钩】</span>
+        <div class="script-text"><span class="quote">「流式返回还能引到 <span class="em">WebSocket vs SSE 的选型</span>——SSE 单向、简单、自动重连,适合 LLM 场景;WebSocket 双向但复杂。另外 <span class="em">Function Calling 在流式下的处理</span>也是个难点。」</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section-title">动画:SSE 流式返回时序图</div>
+  <div class="anim-panel">
+    <div class="anim-controls">
+      <button class="btn gray" id="sse-prev" onclick="sseAnim.prev()">◀ 上一步</button>
+      <button class="btn" id="sse-next" onclick="sseAnim.next()">下一步 ▶</button>
+      <button class="btn warn" id="sse-auto" onclick="sseAnim.toggleAuto()">⏩ 自动播放</button>
+      <button class="btn gray" onclick="sseAnim.reset()">↺ 重置</button>
+      <span class="step-info" id="sse-step">第 0 / 5 步</span>
+    </div>
+    <div class="step-log" id="sse-log"></div>
+    <div class="seq-stage" style="margin-top:16px;">
+      <div class="seq-lane">
+        <div class="seq-actor" style="background:#374151;color:#e5e7eb;">客户端</div>
+        <div class="seq-line" id="sse-client"></div>
+      </div>
+      <div class="seq-lane">
+        <div class="seq-actor" style="background:#1e3a5f;color:#93c5fd;">Spring AI</div>
+        <div class="seq-line" id="sse-spring"></div>
+      </div>
+      <div class="seq-lane">
+        <div class="seq-actor" style="background:#7c2d12;color:#fdba74;">LLM API</div>
+        <div class="seq-line" id="sse-llm"></div>
+      </div>
+    </div>
+    <div id="sse-tokens" style="margin-top:8px;text-align:center;font-family:monospace;font-size:14px;min-height:24px;"></div>
+  </div>
+</div>
+
+<!-- =============== Q14: 多轮对话长记忆 =============== -->
+<div class="question" id="q14">
+  <div class="q-header">
+    <span class="q-tag">第五轮 · AI Agent</span>
+    <div class="q-title">Q14. 多轮对话上下文存储 + 长记忆设计</div>
+    <div class="q-subtitle">演示:工作记忆 → 摘要记忆 → 向量记忆 → 结构化记忆的分层架构。</div>
+  </div>
+
+  <div class="script-card">
+    <div class="script-header">
+      <div class="script-header-left"><div class="script-icon">🗣</div><div class="script-title">面试话术</div><span class="script-meta">约 4 分钟 · 点此折叠/展开</span></div>
+      <span class="script-toggle">▼</span>
+    </div>
+    <div class="script-body">
+      <div class="script-section">
+        <span class="script-label open">开场白</span>
+        <div class="script-text"><span class="quote">「这道题我先讲<span class="kw">短期会话怎么存</span>,再讲<span class="kw">长记忆为什么不能直接堆历史</span>,最后给一个<span class="kw">分层记忆架构</span>。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点一 · 短期会话存储</span>
+        <div class="script-text"><span class="quote">「最近 N 轮的 user/assistant 消息放 Redis,key 是 sessionId,有过期时间,每轮请求带上 LLM 才有记忆。同时落 MySQL 的 conversation + conversation_message 表做持久化,会话可恢复。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点二 · 长记忆的挑战</span>
+        <div class="script-text"><span class="quote">「<span class="em">LLM 上下文窗口有限</span>,即使 128k 也不能无限堆历史,而且越长越贵越慢。所以必须做记忆管理。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点三 · 分层记忆架构(本题核心)</span>
+        <div class="script-text"><span class="quote">「我设计了四层:<span class="kw">第一层工作记忆</span>,最近 5 到 10 轮原文,每次必带;<span class="kw">第二层摘要记忆</span>,把更早的对话用 LLM 压缩成几百字摘要,每 N 轮异步触发;<span class="kw">第三层向量记忆</span>,关键事实切片 embedding 存 pgvector,新对话时检索 top-k 相关片段注入 prompt——这就是 RAG;<span class="kw">第四层结构化记忆</span>,用户偏好、实体关系存关系表,用 function call 让 LLM 抽取。」</span></div>
+        <div class="script-note">技巧:四层架构是这道题的杀手锏,体现你有产品级思考,不是只会背 ChatMemory API。</div>
+      </div>
+      <div class="script-section">
+        <span class="script-label point">要点四 · Spring AI 2.0 的 ChatMemory</span>
+        <div class="script-text"><span class="quote">「Spring AI 提供 MessageWindowChatMemory 做窗口策略、MessageChatMemoryAdvisor 自动注入历史、JdbcChatMemoryRepository 做持久化。注意 2.0 有 breaking change,API 重构过,要以官方 upgrade-notes 为准。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label close">收尾</span>
+        <div class="script-text"><span class="quote">「一句话:<span class="ok">长记忆 = 短期原文 + 中期摘要 + 长期向量检索 + 结构化用户画像</span>,模拟人类记忆的分层机制。」</span></div>
+      </div>
+      <div class="script-section">
+        <span class="script-label hook">【埋钩】</span>
+        <div class="script-text"><span class="quote">「摘要触发时机是个坑——<span class="em">我用 token 计数而不是轮次计数</span>,因为不同消息长度差异大。另外 <span class="em">向量检索的相关性调优</span>——top-k 的 k 值、embedding 模型选择、重排序 rerank,都是可以深挖的点。」</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section-title">动画:分层记忆架构数据流</div>
+  <div class="anim-panel">
+    <div class="anim-controls">
+      <button class="btn gray" id="mem-prev" onclick="memAnim.prev()">◀ 上一步</button>
+      <button class="btn" id="mem-next" onclick="memAnim.next()">下一步 ▶</button>
+      <button class="btn warn" id="mem-auto" onclick="memAnim.toggleAuto()">⏩ 自动播放</button>
+      <button class="btn gray" onclick="memAnim.reset()">↺ 重置</button>
+      <span class="step-info" id="mem-step">第 0 / 4 步</span>
+    </div>
+    <div class="step-log" id="mem-log"></div>
+    <div class="layer-stack" style="margin-top:16px;">
+      <div class="layer-row layer-work" id="layer-work">
+        <div class="layer-name">① 工作记忆</div>
+        <div class="layer-desc">最近 K 轮原文(K=5~10),每次请求必带</div>
+      </div>
+      <div class="layer-row layer-summary" id="layer-summary">
+        <div class="layer-name">② 摘要记忆</div>
+        <div class="layer-desc">历史对话压缩成摘要,LLM 异步生成(每 N 轮触发)</div>
+      </div>
+      <div class="layer-row layer-vector" id="layer-vector">
+        <div class="layer-name">③ 向量记忆(RAG)</div>
+        <div class="layer-desc">关键事实向量化存 pgvector,检索 Top-K 注入 prompt</div>
+      </div>
+      <div class="layer-row layer-profile" id="layer-profile">
+        <div class="layer-name">④ 结构化记忆</div>
+        <div class="layer-desc">用户画像、实体关系,function call 抽取存表</div>
+      </div>
+    </div>
+    <div style="margin-top:14px;font-size:12px;color:#6b7280;text-align:center;">↑ 从上到下:容量递增 · 访问频率递减 · 类似人类记忆机制</div>
+  </div>
+</div>
+
+<!-- =============== Q15: ToolCallingAdvisor =============== -->
+<div class="question" id="q15">
+  <div class="q-header">
+    <span class="q-tag">第五轮 · AI Agent</span>
+    <div class="q-title">Q15. Spring AI 2.0 ToolCallingAdvisor 与 ReAct 循环</div>
+    <div class="q-subtitle">演示:用户提问 → ChatModel 返回 ToolCall → Advisor 执行工具 → 结果塞回 → 再次调用,直到模型给出最终答案。</div>
+  </div>
+
+  <!-- 面试话术 -->
+  <div class="script-card">
+    <div class="script-header">
+      <div class="script-header-left">
+        <div class="script-icon">🗣</div>
+        <div class="script-title">面试话术</div>
+        <span class="script-meta">约 3 分钟 · 口语分点式 · 点此折叠/展开</span>
+      </div>
+      <span class="script-toggle">▼</span>
+    </div>
+    <div class="script-body">
+      <div class="script-section">
+        <span class="script-label open">开场白(怎么起头)</span>
+        <div class="script-text">
+          <span class="quote">「这道题我从三个角度回答:先讲 <span class="kw">1.x 和 2.0 工具调用机制的差异</span>,再讲 <span class="kw">ToolCallingAdvisor 的执行流程</span>,最后讲 <span class="kw">Spring 为什么要这么改</span>——这个设计动机是我自己比较欣赏的部分。」</span>
+        </div>
+        <div class="script-note">技巧:用「自己比较欣赏」暗示你理解了设计哲学,不是背的 API。这是 AI 方向候选人加分点。</div>
+      </div>
+
+      <div class="script-section">
+        <span class="script-label point">要点一 · 1.x vs 2.0 的核心差异</span>
+        <div class="script-text">
+          <span class="quote">「Spring AI 1.x 的时候,工具调用是<span class="em">耦合在 ChatModel 里</span>的——ChatModel.generate() 方法自己内部跑循环:模型说要调工具,框架就在 ChatModel 内部执行,把结果喂回去,继续。工具执行和协议通信混在一起。<br><br>
+          到了 2.0 GA,Spring 把<span class="kw">工具执行从 ChatModel 里彻底剥离</span>。ChatModel 只负责和 LLM 通信,返回一个 ToolCall 标记就完事;真正执行工具的活交给了一个新的组件——<span class="kw">ToolCallingAdvisor</span>。」</span>
+        </div>
+      </div>
+
+      <div class="script-section">
+        <span class="script-label point">要点二 · ToolCallingAdvisor 执行流程</span>
+        <div class="script-text">
+          <span class="quote">「ToolCallingAdvisor 属于 Advisor Chain,它在 ChatModel 调用前后做拦截增强,内部是一个<span class="kw">ReAct 循环</span>:<span class="kw">第一步</span>,ChatModel 返回响应,Advisor 检测里面有没有 ToolCall。<span class="kw">第二步</span>,有的话,通过反射找到带 @Tool 注解的方法执行,拿到结果。<span class="kw">第三步</span>,把结果包装成 ToolResponseMessage 追加到对话上下文,再次调用 ChatModel。<span class="kw">第四步</span>,循环,直到模型不再要调工具为止。<br><br>
+          用法上就是一行:<span class="em">ChatClient.builder().defaultAdvisors(ToolCallingAdvisor.builder().build())</span>。」</span>
+        </div>
+        <div class="script-note">技巧:说到 ReAct 循环时,可以主动点一句「ReAct 就是 Reasoning + Acting,模型思考要不要调工具、调完观察结果、再思考」,体现你知道术语背后的含义。</div>
+      </div>
+
+      <div class="script-section">
+        <span class="script-label point">要点三 · 为什么要这么改(设计动机)</span>
+        <div class="script-text">
+          <span class="quote">「我自己理解有三个原因:</span>
+          <ul>
+            <li><span class="quote"><span class="em">单一职责</span>:ChatModel 只管协议通信(OpenAI、Anthropic 各家 API 不同),工具执行是通用逻辑,不该和具体实现耦合。</span></li>
+            <li><span class="quote"><span class="em">可插拔</span>:这是 Advisor 链最大的好处。想在工具调用前后加日志、鉴权、限流、重试、超时,以前得 hack ChatModel 源码,现在在 Advisor 链上加一层就行,零侵入。</span></li>
+            <li><span class="quote"><span class="em">一致性</span>:Spring 把 RAG、Memory、ToolCall 这些能力都统一收敛到 Advisor Chain 这一套扩展模型上,ReAct、Function Calling、自定义 Agent 都能在同一机制下表达。这是架构层面的统一。」</span></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="script-section">
+        <span class="script-label close">收尾总结</span>
+        <div class="script-text">
+          <span class="quote">「一句话总结:2.0 的这次重构,本质是把 <span class="ok">「LLM 通信」和「业务编排」彻底解耦</span>,让框架更接近一个真正可扩展的 Agent 基础设施。」</span>
+        </div>
+      </div>
+
+      <div class="script-section">
+        <span class="script-label hook">【埋钩】主动留给面试官追问的点</span>
+        <div class="script-text">
+          <span class="quote">答完后可以主动延伸:「我实际在项目里用的时候,还结合了 <span class="em">MessageChatMemoryAdvisor 做多轮记忆</span>、用 <span class="em">RetryTemplate 做工具调用的指数退避重试</span>;另外 <span class="em">ReAct 这个范式其实来自 2022 年那篇论文</span>,核心是让 LLM 在 Thought / Action / Observation 三个状态间循环。」</span>
+          <div class="script-note">这几个延伸点都能体现你的实战 + 理论功底,面试官一旦顺着问,你就把话题拉回自己最熟的领域。</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section-title">Spring AI 2.0 关键代码</div>
+<pre class="code"><span class="cmt">// Spring AI 2.0:工具执行已从 ChatModel 剥离,改由 Advisor 负责</span>
+
+<span class="cmt">// 定义工具 —— @Tool 标注,框架自动生成 JSON Schema 给大模型</span>
+<span class="kw">@Component</span>
+<span class="kw">public class</span> <span class="typ">WeatherTools</span> {
+
+    <span class="kw">@Tool</span>(description = <span class="str">"查询指定城市的天气"</span>)
+    <span class="kw">public</span> <span class="typ">String</span> <span class="fn">getWeather</span>(<span class="typ">@ToolParam</span>(description=<span class="str">"城市名"</span>) <span class="typ">String</span> city) {
+        <span class="kw">return</span> weatherService.<span class="fn">query</span>(city);  <span class="cmt">// 真正的业务逻辑</span>
+    }
+}
+
+<span class="cmt">// 构造 ChatClient,注册 ToolCallingAdvisor(关键!)</span>
+<span class="typ">ChatClient</span> client = <span class="typ">ChatClient</span>.<span class="fn">builder</span>(chatModel)
+    .<span class="fn">defaultTools</span>(weatherTools)                          <span class="cmt">// 注册工具</span>
+    .<span class="fn">defaultAdvisors</span>(<span class="typ">ToolCallingAdvisor</span>.<span class="fn">builder</span>().<span class="fn">build</span>()) <span class="cmt">// 工具调用 Advisor</span>
+    .<span class="fn">build</span>();
+
+<span class="cmt">// 发问 —— 内部自动循环:LLM → ToolCall → 执行 → 回灌 → 再 LLM</span>
+<span class="typ">String</span> answer = client.<span class="fn">prompt</span>()
+    .<span class="fn">user</span>(<span class="str">"北京今天几度?"</span>)
+    .<span class="fn">call</span>()
+    .<span class="fn">content</span>();
+
+<span class="cmt">/*
+ * 为什么 2.0 要把工具调用从 ChatModel 挪到 Advisor?
+ *  1. 单一职责:ChatModel 只管协议通信,工具执行是通用逻辑
+ *  2. 可插拔:可在 Advisor 层做日志/鉴权/限流/重试(不用 hack ChatModel)
+ *  3. 一致性:RAG、Memory、ToolCall 都走 Advisor Chain,扩展模型统一
+ */</span></pre>
+
+  <div class="section-title">动画:ReAct 循环(Reasoning + Acting)</div>
+  <div class="anim-panel">
+    <div class="anim-controls">
+      <button class="btn gray" id="react-prev" onclick="reactAnim.prev()">◀ 上一步</button>
+      <button class="btn" id="react-next" onclick="reactAnim.next()">下一步 ▶</button>
+      <button class="btn warn" id="react-auto" onclick="reactAnim.toggleAuto()">⏩ 自动播放</button>
+      <button class="btn gray" onclick="reactAnim.reset()">↺ 重置</button>
+      <span class="step-info" id="react-step">第 0 / 5 步</span>
+    </div>
+    <div class="step-log" id="react-log-steps"></div>
+
+    <div class="react-stage">
+      <div class="react-row" style="margin-bottom: 12px;">
+        <div class="react-node react-user" id="rn-user">用户</div>
+        <span class="react-arrow">→</span>
+        <div class="react-node react-think" id="rn-think">ChatModel 思考</div>
+        <span class="react-arrow">→</span>
+        <div class="react-node react-act" id="rn-act">Advisor 调工具</div>
+        <span class="react-arrow">→</span>
+        <div class="react-node react-observe" id="rn-observe">观察结果</div>
+        <span class="react-arrow">↺</span>
+      </div>
+
+      <div style="color: #6b7280; font-size: 12px; margin-bottom: 12px;">↑ Advisor Chain 内部消息流转(循环直到模型不再调工具)</div>
+
+      <div style="width:100%; max-width:720px;">
+        <div style="font-size: 12px; color: #9ca3af; margin-bottom: 6px;">👇 对话上下文(messages 列表实时变化):</div>
+        <div id="react-msg-log" class="react-log"><span style="color:#6b7280;">(对话尚未开始)</span></div>
+      </div>
+    </div>
+
+    <div class="tip" style="margin-top: 20px;">
+      <strong>1.x vs 2.0 的本质区别:</strong><br>
+      ▸ <strong>1.x:</strong>ChatModel.generate() 内部自己循环 → 工具执行和协议通信耦合<br>
+      ▸ <strong>2.0:</strong>ChatModel 只返回 ToolCall 标记 → Advisor 接管执行 → 想加日志/鉴权/重试?在 Advisor 链上加一层即可,零侵入
+    </div>
+  </div>
+</div>
+
+</div>
+
+<script>
+/* =========================================================
+ *  通用:菜单切换
+ * =======================================================*/
+document.querySelectorAll('.menu-item').forEach(item => {
+  item.addEventListener('click', () => {
+    document.querySelectorAll('.menu-item').forEach(i => i.classList.remove('active'));
+    document.querySelectorAll('.question').forEach(q => q.classList.remove('active'));
+    item.classList.add('active');
+    document.getElementById(item.dataset.q).classList.add('active');
+  });
+});
+
+/* =========================================================
+ *  通用:面试话术卡片折叠/展开
+ * =======================================================*/
+document.querySelectorAll('.script-header').forEach(header => {
+  header.addEventListener('click', () => {
+    header.parentElement.classList.toggle('collapsed');
+  });
+});
+
+/* =========================================================
+ *  通用工具:往 step-log 里追加一条步骤(累积式)
+ *  logId: 日志容器 id
+ *  no:    步骤编号(从 1 开始,0 表示初始态不显示)
+ *  html:  该步骤的描述(支持内部 span 高亮)
+ * =======================================================*/
+function appendStep(logId, no, html) {
+  const log = document.getElementById(logId);
+  const entry = document.createElement('div');
+  entry.className = 'step-entry';
+  entry.innerHTML = '<span class="step-no">第 ' + no + ' 步</span>' + html;
+  log.appendChild(entry);
+  // 自动滚到最新一条
+  log.scrollTop = log.scrollHeight;
+}
+function clearLog(logId) {
+  document.getElementById(logId).innerHTML = '';
+}
+function rebuildLog(logId, stepsHtml) {
+  // 重新构建日志到第 N 步(prev 回退时用)
+  const log = document.getElementById(logId);
+  log.innerHTML = '';
+  stepsHtml.forEach((html, i) => {
+    const entry = document.createElement('div');
+    entry.className = 'step-entry';
+    entry.innerHTML = '<span class="step-no">第 ' + (i+1) + ' 步</span>' + html;
+    log.appendChild(entry);
+  });
+  log.scrollTop = log.scrollHeight;
+}
+
+/* =========================================================
+ *  Q1 动画一:hash 扰动 —— 数据驱动 3 步,可前进/回退/暂停
+ * =======================================================*/
+const hashAnim = (() => {
+  const hashCode = 0b10110010101111001011001010111100;
+  const shifted  = hashCode >>> 16;
+  const result   = hashCode ^ shifted;
+  const TOTAL = 3;
+  let step = 0;          // 当前已展示到第几步(0=初始空)
+  let autoTimer = null;
+
+  function toBits(n) { return (n >>> 0).toString(2).padStart(32, '0').split(''); }
+  function renderRow(elId, bits, highlightMode) {
+    const el = document.getElementById(elId);
+    el.innerHTML = '';
+    bits.forEach((b, i) => {
+      const div = document.createElement('div');
+      div.className = 'hash-bit';
+      div.textContent = b;
+      if (highlightMode === 'high' && i < 16) div.classList.add('hi');
+      if (highlightMode === 'low4' && i >= 28) div.classList.add('res');
+      el.appendChild(div);
+    });
+  }
+  // 每一步的可视化状态 + 说明
+  const STEP_DATA = [
+    { // step 1
+      orig: () => renderRow('hash-original', toBits(hashCode), 'high'),
+      shift: () => renderRow('hash-shifted', toBits(0).map(_=>0), null),
+      res: () => renderRow('hash-result',  toBits(0).map(_=>0), null),
+      desc: '<span class="hl">拿到 key.hashCode() 的 32 位。</span><span class="warn">蓝色 = 高 16 位</span>,在 n 较小时这些特征原本会被 (n-1)&hash 截掉浪费。'
+    },
+    { // step 2
+      orig: () => renderRow('hash-original', toBits(hashCode), 'high'),
+      shift: () => renderRow('hash-shifted', toBits(shifted), null),
+      res: () => renderRow('hash-result',  toBits(0).map(_=>0), null),
+      desc: '<span class="hl">把 hashCode 无符号右移 16 位</span>,高 16 位的特征被搬到低位,准备和原始低位做异或。'
+    },
+    { // step 3
+      orig: () => renderRow('hash-original', toBits(hashCode), 'high'),
+      shift: () => renderRow('hash-shifted', toBits(shifted), null),
+      res: () => renderRow('hash-result',  toBits(result), 'low4'),
+      desc: '<span class="hl">异或后的最终结果。</span><span class="ok">绿色 4 位</span>就是 n=16 时桶定位 (n-1)&hash 的依据——现在它同时包含了高低位特征,碰撞概率显著下降。'
+    }
+  ];
+  function applyStep(s) {
+    STEP_DATA[s].orig(); STEP_DATA[s].shift(); STEP_DATA[s].res();
+  }
+  function rebuildLogTo(n) {
+    const arr = STEP_DATA.slice(0, n).map(s => s.desc);
+    rebuildLog('hash-log', arr);
+  }
+  function updateButtons() {
+    document.getElementById('hash-prev').disabled = (step === 0);
+    document.getElementById('hash-next').disabled = (step === TOTAL);
+    document.getElementById('hash-step').textContent = '第 ' + step + ' / ' + TOTAL + ' 步';
+  }
+  return {
+    reset() {
+      if (autoTimer) { clearInterval(autoTimer); autoTimer = null; document.getElementById('hash-auto').textContent = '⏩ 自动播放'; }
+      step = 0;
+      renderRow('hash-original', toBits(0).map(_=>0), null);
+      renderRow('hash-shifted', toBits(0).map(_=>0), null);
+      renderRow('hash-result',  toBits(0).map(_=>0), null);
+      clearLog('hash-log');
+      updateButtons();
+    },
+    next() {
+      if (step < TOTAL) { step++; applyStep(step-1); appendStep('hash-log', step, STEP_DATA[step-1].desc); updateButtons(); }
+    },
+    prev() {
+      if (step > 0) {
+        step--;
+        if (step === 0) {
+          renderRow('hash-original', toBits(0).map(_=>0), null);
+          renderRow('hash-shifted', toBits(0).map(_=>0), null);
+          renderRow('hash-result',  toBits(0).map(_=>0), null);
+          clearLog('hash-log');
+        } else { applyStep(step-1); rebuildLogTo(step); }
+        updateButtons();
+      }
+    },
+    toggleAuto() {
+      const btn = document.getElementById('hash-auto');
+      if (autoTimer) { clearInterval(autoTimer); autoTimer = null; btn.textContent = '⏩ 自动播放'; return; }
+      btn.textContent = '⏸ 暂停';
+      autoTimer = setInterval(() => {
+        if (step < TOTAL) hashAnim.next();
+        else { clearInterval(autoTimer); autoTimer = null; btn.textContent = '⏩ 自动播放'; }
+      }, 2500);
+    }
+  };
+})();
+hashAnim.reset();
+
+/* =========================================================
+ *  Q1 动画二:桶定位 + 树化 —— 每次可加可撤,日志累积
+ * =======================================================*/
+const bucketAnim = (() => {
+  const SIZE = 8;
+  const targetIdx = 3;
+  let history = []; // 每个元素是一次 put 的描述
+
+  function renderState() {
+    const el = document.getElementById('buckets');
+    el.innerHTML = '';
+    const buckets = Array.from({length: SIZE}, () => []);
+    history.forEach((v, i) => buckets[targetIdx].push(v));
+    buckets.forEach((chain, i) => {
+      const b = document.createElement('div');
+      b.className = 'bucket' + (i === targetIdx && chain.length > 0 ? ' highlight' : '');
+      const idx = document.createElement('div');
+      idx.className = 'idx'; idx.textContent = '[' + i + ']';
+      b.appendChild(idx);
+      chain.forEach((v, j) => {
+        const n = document.createElement('div');
+        n.className = 'node' + (j === chain.length - 1 ? ' new' : '');
+        if (chain.length > 8) n.classList.add('tree');
+        n.textContent = 'k' + v;
+        b.appendChild(n);
+      });
+      el.appendChild(b);
+    });
+    document.getElementById('bucket-info').textContent = '桶数:' + SIZE + ' · 元素:' + history.length;
+    document.getElementById('bucket-prev').disabled = (history.length === 0);
+  }
+  return {
+    reset() {
+      history = [];
+      clearLog('bucket-log');
+      renderState();
+    },
+    put() {
+      const count = history.length + 1;
+      history.push(count);
+      const len = history.length;
+      let desc;
+      if (len <= 8) {
+        desc = '<span class="hl">第 ' + count + ' 次 put:</span>hash&7 = 3,落入桶[3]。链表长度 = ' + len + (len === 8 ? ' <span class="warn">→ 达到阈值 8!</span>' : '');
+      } else {
+        desc = '<span class="warn">链表长度 ' + len + ' &gt; 8 → 树化!</span>红黑树把最坏查找从 O(n) 降到 O(log n)。节点变红表示已转为树节点 TreeNode。';
+      }
+      appendStep('bucket-log', count, desc);
+      renderState();
+    },
+    prev() {
+      if (history.length > 0) {
+        history.pop();
+        // 重建日志
+        const arr = history.map((_, i) => {
+          const len = i + 1;
+          if (len <= 8) return '<span class="hl">第 ' + history[i] + ' 次 put:</span>hash&7 = 3,落入桶[3]。链表长度 = ' + len + (len === 8 ? ' <span class="warn">→ 达到阈值 8!</span>' : '');
+          return '<span class="warn">链表长度 ' + len + ' &gt; 8 → 树化!</span>红黑树把最坏查找从 O(n) 降到 O(log n)。节点变红表示已转为树节点 TreeNode。';
+        });
+        rebuildLog('bucket-log', arr);
+        renderState();
+      }
+    }
+  };
+})();
+bucketAnim.reset();
+
+/* =========================================================
+ *  Q1 动画三:泊松分布 —— 一次画完,说明累积
+ * =======================================================*/
+const poissonAnim = (() => {
+  const LAMBDA = 0.5;
+  function poisson(k) {
+    let fact = 1; for (let i = 2; i <= k; i++) fact *= i;
+    return Math.pow(LAMBDA, k) * Math.exp(-LAMBDA) / fact;
+  }
+  return {
+    reset() {
+      document.getElementById('poisson-chart').innerHTML = '';
+      clearLog('poisson-log');
+      document.getElementById('poisson-draw').disabled = false;
+    },
+    draw() {
+      const chart = document.getElementById('poisson-chart');
+      chart.innerHTML = '';
+      let maxP = poisson(0);
+      const ks = [0,1,2,3,4,5,6,7,8];
+      ks.forEach(k => {
+        const p = poisson(k);
+        const col = document.createElement('div'); col.className = 'bar-col';
+        const bar = document.createElement('div');
+        bar.className = 'bar' + (k >= 8 ? ' threshold' : '');
+        bar.style.height = '0%';
+        const val = document.createElement('div'); val.className = 'bar-value';
+        val.textContent = k === 8 ? p.toExponential(1) : (p * 100).toFixed(2) + '%';
+        const lab = document.createElement('div'); lab.className = 'bar-label'; lab.textContent = 'k=' + k;
+        col.appendChild(val); col.appendChild(bar); col.appendChild(lab);
+        chart.appendChild(col);
+        setTimeout(() => { bar.style.height = Math.max(p / maxP * 100, k === 8 ? 1.5 : 2) + '%'; }, k * 120 + 100);
+      });
+      appendStep('poisson-log', 1, '画完分布。<span class="ok">k=0 概率最高(~60%),k=8 概率约 6×10<sup>-8</sup></span>。<span class="warn">所以正常根本不会树化</span>,阈值 8 是兜底防御(防 hash 碰撞 DoS)。');
+      document.getElementById('poisson-draw').disabled = true;
+    }
+  };
+})();
+
+/* =========================================================
+ *  Q7 三级缓存 —— 数据驱动 8 步,前进/回退/暂停
+ * =======================================================*/
+const cacheAnim = (() => {
+  const steps = [
+    { desc: '<span class="hl">Spring 开始创建 Bean A。</span>先 <b>实例化 A</b>(调构造方法,此时 A 是"半成品",属性没填充)。',
+      l1:[], l2:[], l3:[], highlight: '' },
+    { desc: '实例化完成后,Spring 立刻把 A 的 <span class="warn">ObjectFactory(工厂)</span> 放进 <b>三级缓存</b>。注意放的不是 A 本身,而是「能产出 A 的工厂」——这是关键。',
+      l1:[], l2:[], l3:['A(Factory)'], highlight: 'l3' },
+    { desc: 'A 进入属性填充,发现需要注入 <b>B</b>。Spring 转去创建 B:B 实例化后,同样把 B 的 ObjectFactory 放进三级缓存。',
+      l1:[], l2:[], l3:['A(Factory)','B(Factory)'], highlight: 'l3' },
+    { desc: 'B 属性填充时,发现需要注入 <b>A</b>!Spring 去 getSingleton("A"):一级空 → 二级空 → <span class="warn">三级找到了 A 的 ObjectFactory!</span>',
+      l1:[], l2:[], l3:['A(Factory)','B(Factory)'], highlight: 'l3' },
+    { desc: '<span class="hl">(核心)</span>调 ObjectFactory.getObject() <b>产出 A 的早期引用</b>。若 A 需要 AOP 代理,此刻才创建代理(懒生成!)。然后把 A 升到 <b>二级缓存</b>,从三级移除。',
+      l1:[], l2:['A(early)'], l3:['B(Factory)'], highlight: 'l2' },
+    { desc: 'B 拿到 A 的早期引用,完成属性填充,B 自己也完成初始化。B 成为完整 Bean,放进 <b>一级缓存</b>(二、三级里的 B 都清掉)。',
+      l1:['B(full)'], l2:['A(early)'], l3:[], highlight: 'l1' },
+    { desc: '回到 A 的属性填充:把刚成品的 B 注入给 A。A 也完成初始化。A 升级到 <b>一级缓存</b>,从二级移除。',
+      l1:['B(full)','A(full)'], l2:[], l3:[], highlight: 'l1' },
+    { desc: '<span class="ok">✓ 循环依赖解决!</span>A 和 B 都在一级缓存里互相持有对方引用。整个过程利用了三级缓存的「工厂懒生成」特性,既解决了引用环,又没破坏「代理在初始化后才生成」的设计原则。',
+      l1:['A(full)','B(full)'], l2:[], l3:[], highlight: 'l1' }
+  ];
+  const TOTAL = steps.length;
+  let step = 0;
+  let autoTimer = null;
+
+  function chipClass(name) {
+    if (name.includes('Factory')) return 'factory';
+    if (name.includes('early')) return 'early';
+    if (name.includes('full')) return 'full';
+    return '';
+  }
+  function renderBeans(elId, arr) {
+    const el = document.getElementById(elId);
+    el.innerHTML = arr.length ? '' : '<span style="color:#4b5563;font-size:11px;">(空)</span>';
+    arr.forEach(name => {
+      const chip = document.createElement('span');
+      chip.className = 'bean-chip flying ' + chipClass(name);
+      chip.textContent = name;
+      el.appendChild(chip);
+    });
+  }
+  function applyStep(s) {
+    const st = steps[s];
+    renderBeans('l1-beans', st.l1);
+    renderBeans('l2-beans', st.l2);
+    renderBeans('l3-beans', st.l3);
+    ['l1','l2','l3'].forEach(c => document.getElementById('cache-'+c).classList.remove('active'));
+    if (st.highlight) document.getElementById('cache-' + st.highlight).classList.add('active');
+  }
+  function rebuildLogTo(n) {
+    rebuildLog('cache-log', steps.slice(0, n).map(s => s.desc));
+  }
+  function updateButtons() {
+    document.getElementById('cache-prev').disabled = (step === 0);
+    document.getElementById('cache-next').disabled = (step === TOTAL);
+    document.getElementById('cache-step').textContent = '第 ' + step + ' / ' + TOTAL + ' 步';
+  }
+  return {
+    reset() {
+      if (autoTimer) { clearInterval(autoTimer); autoTimer = null; document.getElementById('cache-auto').textContent = '⏩ 自动播放'; }
+      step = 0;
+      renderBeans('l1-beans', []); renderBeans('l2-beans', []); renderBeans('l3-beans', []);
+      ['l1','l2','l3'].forEach(c => document.getElementById('cache-'+c).classList.remove('active'));
+      clearLog('cache-log');
+      updateButtons();
+    },
+    next() {
+      if (step < TOTAL) { applyStep(step); appendStep('cache-log', step+1, steps[step].desc); step++; updateButtons(); }
+    },
+    prev() {
+      if (step > 0) {
+        step--;
+        if (step === 0) {
+          renderBeans('l1-beans', []); renderBeans('l2-beans', []); renderBeans('l3-beans', []);
+          ['l1','l2','l3'].forEach(c => document.getElementById('cache-'+c).classList.remove('active'));
+          clearLog('cache-log');
+        } else { applyStep(step-1); rebuildLogTo(step); }
+        updateButtons();
+      }
+    },
+    toggleAuto() {
+      const btn = document.getElementById('cache-auto');
+      if (autoTimer) { clearInterval(autoTimer); autoTimer = null; btn.textContent = '⏩ 自动播放'; return; }
+      btn.textContent = '⏸ 暂停';
+      autoTimer = setInterval(() => {
+        if (step < TOTAL) cacheAnim.next();
+        else { clearInterval(autoTimer); autoTimer = null; btn.textContent = '⏩ 自动播放'; }
+      }, 2800);
+    }
+  };
+})();
+cacheAnim.reset();
+
+/* =========================================================
+ *  Q15 ReAct —— 数据驱动 5 步,前进/回退/暂停
+ * =======================================================*/
+const reactAnim = (() => {
+  const messages = [
+    { role: 'user', text: '北京今天几度?', highlight: 'user', stepDesc: '<span class="hl">用户发问:"北京今天几度?"</span>消息进入 ChatClient 的上下文 messages 列表。' },
+    { role: 'asst', text: '[思考] 用户问天气,我需要调用 getWeather 工具,参数 city="北京"\n→ 发起 ToolCall: getWeather("北京")', highlight: 'think', stepDesc: '<span class="hl">ChatModel 思考</span>:识别出需要外部数据,返回一个 ToolCall 标记(工具名 + 参数),自己并不执行。' },
+    { role: 'tool', text: '[Advisor] 拦截到 ToolCall,反射调用 WeatherTools.getWeather("北京")\n→ 工具返回: "北京,晴,28°C"', highlight: 'act', stepDesc: '<span class="hl">ToolCallingAdvisor 接管</span>:拦截 ToolCall → 通过反射找到带 @Tool 的方法 → 执行真正的业务逻辑 → 拿到结果 "28°C"。' },
+    { role: 'tool', text: '[Advisor] 把工具结果包装成 ToolResponseMessage,塞回上下文,再次调用 ChatModel', highlight: 'observe', stepDesc: '<span class="hl">结果回灌</span>:Advisor 把工具结果包装成 ToolResponseMessage 追加到 messages,再次调用 ChatModel。这就是循环的关键一步。' },
+    { role: 'asst', text: '[再次思考] 已拿到天气数据,无需再调工具\n→ 最终回答: 北京今天晴天,气温约 28°C,适合出行。', highlight: 'think', stepDesc: '<span class="hl">再次思考</span>:模型看到工具结果,判定无需再调工具 → 输出最终答案。<span class="ok">循环结束。</span>' }
+  ];
+  const TOTAL = messages.length;
+  let step = 0;
+  let autoTimer = null;
+
+  function roleClass(r) { return r === 'user' ? 'role-user' : (r === 'asst' ? 'role-asst' : 'role-tool'); }
+  function roleLabel(r) { return r === 'user' ? '👤 User' : (r === 'asst' ? '🤖 Assistant' : '🔧 Tool/Advisor'); }
+
+  function render() {
+    // 消息日志(累积显示前 step 条)
+    const log = document.getElementById('react-msg-log');
+    log.innerHTML = '';
+    if (step === 0) {
+      log.innerHTML = '<span style="color:#6b7280;">(对话尚未开始)</span>';
+    } else {
+      messages.slice(0, step).forEach(m => {
+        const line = document.createElement('div');
+        line.style.marginBottom = '8px';
+        line.innerHTML = '<span class="' + roleClass(m.role) + '">' + roleLabel(m.role) + ':</span> <span style="color:#d1d5db;white-space:pre-wrap;">' + m.text + '</span>';
+        log.appendChild(line);
+      });
+    }
+    // 节点高亮(当前步 = messages[step-1])
+    ['user','think','act','observe'].forEach(n => document.getElementById('rn-'+n).classList.remove('active'));
+    if (step > 0) {
+      const h = messages[step-1].highlight;
+      if (h === 'user') document.getElementById('rn-user').classList.add('active');
+      else if (h === 'think') document.getElementById('rn-think').classList.add('active');
+      else if (h === 'act') document.getElementById('rn-act').classList.add('active');
+      else if (h === 'observe') document.getElementById('rn-observe').classList.add('active');
+    }
+    // 步骤说明日志
+    rebuildLog('react-log-steps', messages.slice(0, step).map(m => m.stepDesc));
+  }
+  function updateButtons() {
+    document.getElementById('react-prev').disabled = (step === 0);
+    document.getElementById('react-next').disabled = (step === TOTAL);
+    document.getElementById('react-step').textContent = '第 ' + step + ' / ' + TOTAL + ' 步';
+  }
+  return {
+    reset() {
+      if (autoTimer) { clearInterval(autoTimer); autoTimer = null; document.getElementById('react-auto').textContent = '⏩ 自动播放'; }
+      step = 0;
+      render(); updateButtons();
+    },
+    next() {
+      if (step < TOTAL) { step++; render(); updateButtons(); }
+    },
+    prev() {
+      if (step > 0) { step--; render(); updateButtons(); }
+    },
+    toggleAuto() {
+      const btn = document.getElementById('react-auto');
+      if (autoTimer) { clearInterval(autoTimer); autoTimer = null; btn.textContent = '⏩ 自动播放'; return; }
+      btn.textContent = '⏸ 暂停';
+      autoTimer = setInterval(() => {
+        if (step < TOTAL) reactAnim.next();
+        else { clearInterval(autoTimer); autoTimer = null; btn.textContent = '⏩ 自动播放'; }
+      }, 2800);
+    }
+  };
+})();
+reactAnim.reset();
+
+/* =========================================================
+ *  Q2 JVM 可达性分析扫描动画
+ * =======================================================*/
+const gc2 = (() => {
+  // 8 个对象,5/6/7/8 号形成孤立环(互相引用但不可达),2/3/4 在引用链上
+  const STEPS = [
+    { desc: '<span class="hl">初始状态:</span>堆里有 8 个对象。绿色=有外部引用(可达),灰色=只有对象间互相引用。', alive:[1,2,3,4], scan:[], garbage:[] },
+    { desc: '<span class="hl">GC 开始:</span>从 <b>GC Roots</b>(栈帧局部变量、静态属性、常量、JNI)出发,沿引用链向下搜索。', alive:[1,2,3,4], scan:[1], garbage:[] },
+    { desc: '<span class="hl">扫描完成:</span>对象 1→2→3→4 在引用链上(可达)。对象 5→6→7→8 虽然互相引用,但<b>从 Roots 不可达</b>。', alive:[1,2,3,4], scan:[], garbage:[5,6,7,8] },
+    { desc: '<span class="ok">✓ 回收:</span>不可达的对象 5-8 被回收。<span class="warn">注意:引用计数法在这里会失败</span>——5↔6 互引,计数都不为 0,但实际是垃圾。可达性分析正确识别了这种"孤立环"。', alive:[1,2,3,4], scan:[], garbage:[5,6,7,8] }
+  ];
+  let step = 0, timer = null;
+  function render(s) {
+    const el = document.getElementById('gc2-heap');
+    el.innerHTML = '';
+    for (let i = 1; i <= 8; i++) {
+      const c = document.createElement('div');
+      c.className = 'grid-cell';
+      c.textContent = 'Obj' + i;
+      if (s.garbage.includes(i)) c.classList.add('garbage');
+      else if (s.scan.includes(i)) c.classList.add('scanning');
+      else if (s.alive.includes(i)) c.classList.add('alive');
+      el.appendChild(c);
+    }
+    document.getElementById('gc2-roots').innerHTML = '<b style="color:#60a5fa;">GC Roots:</b> 栈帧局部变量 → Obj1';
+  }
+  function rebuild(n) {
+    rebuildLog('gc2-log', STEPS.slice(0,n).map(s=>s.desc));
+    if (n>0) render(STEPS[n-1]); else { document.getElementById('gc2-heap').innerHTML=''; document.getElementById('gc2-roots').innerHTML='<b style="color:#60a5fa;">GC Roots:</b> <span style="color:#4b5563;">(扫描后显示)</span>'; }
+    document.getElementById('gc2-prev').disabled = (n===0);
+    document.getElementById('gc2-next').disabled = (n===STEPS.length);
+    document.getElementById('gc2-step').textContent = '第 ' + n + ' / ' + STEPS.length + ' 步';
+  }
+  return {
+    reset(){ if(timer){clearInterval(timer);timer=null;document.getElementById('gc2-auto').textContent='⏩ 自动播放';} step=0; clearLog('gc2-log'); rebuild(0); },
+    next(){ if(step<STEPS.length){step++; rebuildLog('gc2-log', STEPS.slice(0,step).map(s=>s.desc)); render(STEPS[step-1]); document.getElementById('gc2-prev').disabled=false; document.getElementById('gc2-next').disabled=(step===STEPS.length); document.getElementById('gc2-step').textContent='第 '+step+' / '+STEPS.length+' 步';} },
+    prev(){ if(step>0){step--; rebuild(step); } },
+    toggleAuto(){ const btn=document.getElementById('gc2-auto'); if(timer){clearInterval(timer);timer=null;btn.textContent='⏩ 自动播放';return;} btn.textContent='⏸ 暂停'; timer=setInterval(()=>{ if(step<STEPS.length) gc2.next(); else {clearInterval(timer);timer=null;btn.textContent='⏩ 自动播放';} },2200); }
+  };
+})();
+gc2.reset();
+
+/* =========================================================
+ *  Q3 G1 vs CMS Region 对比
+ * =======================================================*/
+const gc3 = (() => {
+  const STEPS = [
+    { desc: '<span class="hl">CMS 的物理分代:</span>Eden、Survivor、Old 在堆里是<span class="em">连续的物理区域</span>,边界固定。', cms:['E','E','E','E','S','S','O','O','O','O','O','O'], g1:[] },
+    { desc: '<span class="hl">G1 的 Region 划分:</span>堆切成 2048 个等大 Region(示例只画 12 个),<span class="em">每个 Region 可以动态角色切换</span>——可以是 Eden、Survivor、Old,甚至 Humongous(存大对象)。逻辑分代,不连续。', cms:['E','E','E','E','S','S','O','O','O','O','O','O'], g1:['E','O','S','E','H','O','E','S','O','E','O','H'] },
+    { desc: '<span class="ok">✓ G1 的优势:</span>回收时挑<span class="kw">垃圾最多的 Region 组成 CSet</span>(Garbage First),而不是全堆扫。配合 MaxGCPauseMillis 可预测停顿,大堆下性能远超 CMS。', cms:['E','E','E','E','S','S','O','O','O','O','O','O'], g1:['E','O','S','E','H','O','E','S','O','E','O','H'], scan:true }
+  ];
+  let step = 0;
+  const MAP = { E:'region-e', S:'region-s', O:'region-o', H:'region-h' };
+  const LAB = { E:'Eden', S:'Surv', O:'Old', H:'Humon' };
+  function renderGrid(elId, arr, scan) {
+    const el = document.getElementById(elId); el.innerHTML = '';
+    arr.forEach((t,i) => {
+      const c = document.createElement('div');
+      c.className = 'grid-cell ' + MAP[t];
+      c.textContent = LAB[t];
+      if (scan && (t==='O' || t==='H')) c.classList.add('scanning');
+      el.appendChild(c);
+    });
+  }
+  function rebuild(n) {
+    rebuildLog('gc3-log', STEPS.slice(0,n).map(s=>s.desc));
+    if (n>0) { const s=STEPS[n-1]; renderGrid('gc3-cms', s.cms, s.scan); if (s.g1.length) renderGrid('gc3-g1', s.g1, s.scan); }
+    else { document.getElementById('gc3-cms').innerHTML=''; document.getElementById('gc3-g1').innerHTML=''; }
+    document.getElementById('gc3-prev').disabled=(n===0);
+    document.getElementById('gc3-next').disabled=(n===STEPS.length);
+    document.getElementById('gc3-step').textContent='第 '+n+' / '+STEPS.length+' 步';
+  }
+  return {
+    reset(){ step=0; clearLog('gc3-log'); rebuild(0); },
+    next(){ if(step<STEPS.length){step++; rebuild(step);} },
+    prev(){ if(step>0){step--; rebuild(step);} }
+  };
+})();
+gc3.reset();
+
+/* =========================================================
+ *  Q4 synchronized 锁升级
+ * =======================================================*/
+const lockAnim = (() => {
+  const NODES = ['lf-free','lf-bias','lf-light','lf-heavy'];
+  const STEPS = [
+    { desc:'<span class="hl">无锁状态:</span>对象刚创建,Mark Word 还没被任何线程获取。', active:0 },
+    { desc:'<span class="hl">偏向锁:</span>第一个线程 T1 进入 synchronized,把 Mark Word 里的<span class="kw">线程 ID 设成自己</span>。下次 T1 再进来直接比对 ID,连 CAS 都不用——适合单线程反复进出。', active:1 },
+    { desc:'<span class="hl">轻量级锁:</span>T2 来竞争了,撤销偏向。CAS 把 Mark Word 指向 T2 栈帧的锁记录。失败就<span class="kw">自旋</span>(不挂起,空转等),适合锁占用时间短的场景。', active:2 },
+    { desc:'<span class="warn">重量级锁:</span>自旋超过阈值还没拿到,升级。Mark Word 指向 Monitor 对象,未抢到的线程<span class="kw">park 挂起</span>,由 OS 调度,开销大。升级<span class="em">单向不可逆</span>。', active:3 }
+  ];
+  let step=0, timer=null;
+  function render(s){ NODES.forEach((id,i)=>{ const el=document.getElementById(id); if(i===s.active){el.classList.add('active');} else {el.classList.remove('active');} }); }
+  function rebuild(n){ rebuildLog('lock-log', STEPS.slice(0,n).map(s=>s.desc)); if(n>0) render(STEPS[n-1]); else NODES.forEach(id=>document.getElementById(id).classList.remove('active')); document.getElementById('lock-prev').disabled=(n===0); document.getElementById('lock-next').disabled=(n===STEPS.length); document.getElementById('lock-step').textContent='第 '+n+' / '+STEPS.length+' 步'; }
+  return {
+    reset(){ if(timer){clearInterval(timer);timer=null;document.getElementById('lock-auto').textContent='⏩ 自动播放';} step=0; clearLog('lock-log'); rebuild(0); },
+    next(){ if(step<STEPS.length){step++; rebuildLog('lock-log',STEPS.slice(0,step).map(s=>s.desc)); render(STEPS[step-1]); document.getElementById('lock-prev').disabled=false; document.getElementById('lock-next').disabled=(step===STEPS.length); document.getElementById('lock-step').textContent='第 '+step+' / '+STEPS.length+' 步';} },
+    prev(){ if(step>0){step--; rebuild(step);} },
+    toggleAuto(){ const btn=document.getElementById('lock-auto'); if(timer){clearInterval(timer);timer=null;btn.textContent='⏩ 自动播放';return;} btn.textContent='⏸ 暂停'; timer=setInterval(()=>{ if(step<STEPS.length) lockAnim.next(); else {clearInterval(timer);timer=null;btn.textContent='⏩ 自动播放';} },2200); }
+  };
+})();
+lockAnim.reset();
+
+/* =========================================================
+ *  Q5 线程池任务流转
+ * =======================================================*/
+const tpAnim = (() => {
+  const CORE=2, QUEUE=2, MAX=2;
+  let state={core:[],queue:[],noncore:[],rejected:0,taskNo:0};
+  let timer=null;
+  function render(){
+    function fill(id,arr,max){ const el=document.getElementById(id); el.innerHTML=''; for(let i=0;i<max;i++){ const c=document.createElement('div'); c.className='grid-cell'; if(arr[i]){c.classList.add('alive');c.textContent=arr[i];} el.appendChild(c); } }
+    fill('tp-core',state.core,CORE); fill('tp-queue',state.queue,QUEUE); fill('tp-noncore',state.noncore,MAX);
+    document.getElementById('tp-info').textContent='核心:'+state.core.length+'/'+CORE+' · 队列:'+state.queue.length+'/'+QUEUE+' · 非核心:'+state.noncore.length+'/'+MAX;
+    const rj=document.getElementById('tp-reject');
+    if(state.rejected>0){ rj.innerHTML='<span style="color:#ef4444;">⚠ AbortPolicy: 任务 #'+state.rejected+' 被拒绝(抛 RejectedExecutionException)</span>'; } else { rj.innerHTML='(未触发)'; rj.style.color='#4b5563'; }
+  }
+  return {
+    reset(){ if(timer){clearInterval(timer);timer=null;document.getElementById('tp-auto').textContent='⏩ 自动播放';} state={core:[],queue:[],noncore:[],rejected:0,taskNo:0}; clearLog('tp-log'); render(); document.getElementById('tp-prev').disabled=true; },
+    submit(){
+      state.taskNo++;
+      const t='T'+state.taskNo;
+      let where='';
+      if(state.core.length<CORE){ state.core.push(t); where='<span class="hl">核心线程有空位</span>,新建核心线程执行 #'+state.taskNo+'。'; }
+      else if(state.queue.length<QUEUE){ state.queue.push(t); where='<span class="hl">核心满,入队列</span>,任务 #'+state.taskNo+' 进入 workQueue 等待。'; }
+      else if(state.noncore.length<MAX){ state.noncore.push(t); where='<span class="warn">队列也满了!</span>新建非核心线程执行 #'+state.taskNo+'(注意:先队列后非核心)。'; }
+      else { state.rejected=state.taskNo; where='<span class="warn">队列满 + 非核心满 → 触发拒绝策略</span>,任务 #'+state.taskNo+' 被拒绝!'; }
+      appendStep('tp-log', state.taskNo, '提交任务 #'+state.taskNo+':'+where);
+      render();
+      document.getElementById('tp-prev').disabled=false;
+    },
+    prev(){
+      // 简化回退:撤销最后一次的提交
+      if(state.taskNo===0) return;
+      if(state.rejected>0){ state.rejected=0; }
+      else if(state.noncore.length>0){ state.noncore.pop(); }
+      else if(state.queue.length>0){ state.queue.pop(); }
+      else if(state.core.length>0){ state.core.pop(); }
+      state.taskNo--;
+      // 重建日志
+      const logs=[];
+      const snap={core:[],queue:[],noncore:[],rejected:0};
+      for(let i=1;i<=state.taskNo;i++){
+        const t='T'+i;
+        let w='';
+        if(snap.core.length<CORE){snap.core.push(t); w='<span class="hl">核心线程有空位</span>,新建核心线程执行 #'+i+'。';}
+        else if(snap.queue.length<QUEUE){snap.queue.push(t); w='<span class="hl">核心满,入队列</span>,任务 #'+i+' 进入 workQueue 等待。';}
+        else if(snap.noncore.length<MAX){snap.noncore.push(t); w='<span class="warn">队列也满了!</span>新建非核心线程执行 #'+i+'(注意:先队列后非核心)。';}
+        else {snap.rejected=i; w='<span class="warn">队列满 + 非核心满 → 触发拒绝策略</span>,任务 #'+i+' 被拒绝!';}
+        logs.push('提交任务 #'+i+':'+w);
+      }
+      state=snap; state.taskNo=state.taskNo||0;
+      rebuildLog('tp-log', logs);
+      if(state.taskNo===0) document.getElementById('tp-prev').disabled=true;
+      render();
+    },
+    toggleAuto(){ const btn=document.getElementById('tp-auto'); if(timer){clearInterval(timer);timer=null;btn.textContent='⏩ 自动播放';return;} btn.textContent='⏸ 暂停'; timer=setInterval(()=>{ if(state.taskNo<CORE+QUEUE+MAX+1) tpAnim.submit(); else {clearInterval(timer);timer=null;btn.textContent='⏩ 自动播放';} },1500); }
+  };
+})();
+tpAnim.reset();
+
+/* =========================================================
+ *  Q6 ThreadLocal 内存泄漏链
+ * =======================================================*/
+const tlAnim = (() => {
+  const STEPS = [
+    { desc:'<span class="hl">数据结构:</span>每个 Thread 对象里有一个 <span class="kw">ThreadLocalMap</span>。Entry 的 <span class="em">key 是 ThreadLocal 的弱引用</span>,<span class="em">value 是强引用</span>。', html:'Thread <span style="color:#60a5fa;">(强)</span> → ThreadLocalMap → Entry<br>　├─ key: <span style="color:#34d399;">弱引用</span> ThreadLocal<br>　└─ value: <span style="color:#ef4444;">强引用</span> Object' },
+    { desc:'<span class="hl">外部强引用断开:</span>业务代码里 ThreadLocal 变量出了作用域,外部不再有强引用指向它。', html:'业务代码的 <span style="color:#9ca3af;">tl 变量 → null</span> (出作用域)<br>但 Thread 仍持有 ThreadLocalMap → Entry' },
+    { desc:'<span class="warn">GC 发生,key 被回收:</span>因为 key 是弱引用,GC 后 Entry 的 key 变成 null。但 value 还是强引用!', html:'Thread <span style="color:#60a5fa;">(强,线程池常驻)</span> → ThreadLocalMap → Entry<br>　├─ key: <span style="color:#ef4444;">null (已回收)</span><br>　└─ value: <span style="color:#ef4444;">强引用 Object ← 泄漏!</span>' },
+    { desc:'<span class="ok">✓ 解法:用完必 remove()</span>。尤其在<span class="kw">线程池场景</span>——线程复用、Thread 对象常驻,不 remove 就永远泄漏。ThreadLocalMap 的 set/get/remove 其实都会顺带清理 key=null 的 Entry,但不能完全依赖。', html:'try {<br>　tl.set(context);<br>　doBusiness();<br>} finally {<br>　<span style="color:#34d399;">tl.remove(); // 必须执行</span><br>}' }
+  ];
+  let step=0, timer=null;
+  function rebuild(n){ rebuildLog('tl-log', STEPS.slice(0,n).map(s=>s.desc)); document.getElementById('tl-chain').innerHTML = n>0 ? STEPS[n-1].html : '<span style="color:#4b5563;">(点击「下一步」开始演示)</span>'; document.getElementById('tl-prev').disabled=(n===0); document.getElementById('tl-next').disabled=(n===STEPS.length); document.getElementById('tl-step').textContent='第 '+n+' / '+STEPS.length+' 步'; }
+  return {
+    reset(){ if(timer){clearInterval(timer);timer=null;document.getElementById('tl-auto').textContent='⏩ 自动播放';} step=0; clearLog('tl-log'); rebuild(0); },
+    next(){ if(step<STEPS.length){step++; rebuildLog('tl-log',STEPS.slice(0,step).map(s=>s.desc)); document.getElementById('tl-chain').innerHTML=STEPS[step-1].html; document.getElementById('tl-prev').disabled=false; document.getElementById('tl-next').disabled=(step===STEPS.length); document.getElementById('tl-step').textContent='第 '+step+' / '+STEPS.length+' 步';} },
+    prev(){ if(step>0){step--; rebuild(step);} },
+    toggleAuto(){ const btn=document.getElementById('tl-auto'); if(timer){clearInterval(timer);timer=null;btn.textContent='⏩ 自动播放';return;} btn.textContent='⏸ 暂停'; timer=setInterval(()=>{ if(step<STEPS.length) tlAnim.next(); else {clearInterval(timer);timer=null;btn.textContent='⏩ 自动播放';} },2500); }
+  };
+})();
+tlAnim.reset();
+
+/* =========================================================
+ *  Q8 @Transactional 自调用失效
+ * =======================================================*/
+const txAnim = (() => {
+  const STEPS = [
+    { desc:'<span class="hl">场景一:外部调用 B()</span>(B 上有 @Transactional)。调用者 → <span class="kw">代理对象</span> → 拦截开启事务 → 目标对象.B()。代理被经过,事务生效。', active:['tx-caller','tx-a1','tx-proxy','tx-a2','tx-target-b'], verdict:'<span class="ok">✓ 事务生效</span>:外部调用经过代理,@Transactional 正常拦截,事务开启。', verdictBg:'#14532d' },
+    { desc:'<span class="hl">场景二:自调用 A() 调 B()</span>(A 无注解,B 有 @Transactional)。A 内部用 <span class="kw">this.B()</span>——this 是目标对象本身,<span class="warn">不是代理对象</span>,直接绕过了代理拦截!', active:['tx-caller','tx-a1','tx-a2','tx-target-a','tx-a3','tx-target-b'], verdict:'<span class="warn">✗ 事务失效!</span>A 内部 this.B() 用的是目标对象本身,代理没被经过,B 的 @Transactional 形同虚设。', verdictBg:'#7f1d1d' },
+    { desc:'<span class="hl">解法一:</span>把 B 拆到另一个类,通过 @Autowired 注入调用——天然经过代理。', active:['tx-proxy'], verdict:'<span class="ok">解法一</span>:跨类调用 → 注入其他 Service 调 B,必然经过代理。', verdictBg:'#1e3a5f' },
+    { desc:'<span class="highlight">解法二:</span>注入自己 @Autowired XxxService self; self.B()。<span class="highlight">解法三:</span>AopContext.currentProxy() 拿当前代理(需 exposeProxy=true)。', active:['tx-proxy'], verdict:'<span class="ok">解法二/三</span>:自注入 self.B() 或 AopContext.currentProxy().B(),强制走代理。', verdictBg:'#1e3a5f' }
+  ];
+  let step=0, timer=null;
+  const ALL=['tx-caller','tx-a1','tx-proxy','tx-a2','tx-target-a','tx-a3','tx-target-b'];
+  function rebuild(n){
+    rebuildLog('tx-log', STEPS.slice(0,n).map(s=>s.desc));
+    ALL.forEach(id=>{ const el=document.getElementById(id); el.classList.remove('active'); if(el.querySelector('span')) el.querySelector('span').style.color=''; });
+    const v=document.getElementById('tx-verdict');
+    if(n>0){ const s=STEPS[n-1]; s.active.forEach(id=>document.getElementById(id).classList.add('active')); v.innerHTML=s.verdict; v.style.background=s.verdictBg; v.style.color='#e6e6e6'; v.style.display='block'; }
+    else { v.innerHTML=''; v.style.display='none'; }
+    document.getElementById('tx-prev').disabled=(n===0);
+    document.getElementById('tx-next').disabled=(n===STEPS.length);
+    document.getElementById('tx-step').textContent='第 '+n+' / '+STEPS.length+' 步';
+  }
+  return {
+    reset(){ if(timer){clearInterval(timer);timer=null;document.getElementById('tx-auto').textContent='⏩ 自动播放';} step=0; clearLog('tx-log'); rebuild(0); },
+    next(){ if(step<STEPS.length){step++; rebuildLog('tx-log',STEPS.slice(0,step).map(s=>s.desc)); const s=STEPS[step-1]; ALL.forEach(id=>document.getElementById(id).classList.remove('active')); s.active.forEach(id=>document.getElementById(id).classList.add('active')); const v=document.getElementById('tx-verdict'); v.innerHTML=s.verdict; v.style.background=s.verdictBg; v.style.color='#e6e6e6'; document.getElementById('tx-prev').disabled=false; document.getElementById('tx-next').disabled=(step===STEPS.length); document.getElementById('tx-step').textContent='第 '+step+' / '+STEPS.length+' 步';} },
+    prev(){ if(step>0){step--; rebuild(step);} },
+    toggleAuto(){ const btn=document.getElementById('tx-auto'); if(timer){clearInterval(timer);timer=null;btn.textContent='⏩ 自动播放';return;} btn.textContent='⏸ 暂停'; timer=setInterval(()=>{ if(step<STEPS.length) txAnim.next(); else {clearInterval(timer);timer=null;btn.textContent='⏩ 自动播放';} },2500); }
+  };
+})();
+txAnim.reset();
+
+/* =========================================================
+ *  Q9 Spring Boot 自动装配
+ * =======================================================*/
+const acAnim = (() => {
+  const CANDS=[
+    {name:'RedisAutoConfig', cond:'OnClass:Redis', active:true, reason:'类路径有 Redis'},
+    {name:'JdbcAutoConfig', cond:'OnClass:DataSource', active:true, reason:'类路径有 JDBC'},
+    {name:'MongoAutoConfig', cond:'OnClass:Mongo', active:false, reason:'OnClass 不满足'},
+    {name:'KafkaAutoConfig', cond:'OnProperty:kafka.enabled', active:false, reason:'OnProperty 不满足'},
+    {name:'OpenAiChatConfig', cond:'OnClass:OpenAiApi', active:true, reason:'类路径有 Spring AI'}
+  ];
+  const STEPS=[
+    {desc:'<span class="hl">第 1 步:</span>启动时 @EnableAutoConfiguration 触发 <span class="kw">AutoConfigurationImportSelector</span>。', showCands:false, showActive:false},
+    {desc:'<span class="hl">第 2 步:</span>扫描所有 jar 的 <span class="kw">META-INF/spring/...imports</span> 文件,收集到 5 个候选配置类。', showCands:true, showActive:false},
+    {desc:'<span class="highlight">第 3 步:</span>逐个跑 @Conditional 判断。Redis、Jdbc、OpenAi 的 OnClass 满足;Mongo 类路径没有 OnClass 失败;Kafka 的 OnProperty 没配也失败。', showCands:true, showActive:false, scan:true},
+    {desc:'<span class="ok">✓ 第 4 步:</span>只有 3 个配置类通过过滤,真正装配 Bean 进容器。另外 2 个被跳过,不影响启动。', showCands:true, showActive:true}
+  ];
+  let step=0, timer=null;
+  function renderCands(scan){ const el=document.getElementById('ac-candidates'); el.innerHTML=''; CANDS.forEach(c=>{ const cell=document.createElement('div'); cell.className='grid-cell'; cell.textContent=c.name.replace('AutoConfig','').replace('ChatConfig',''); if(c.active) cell.classList.add('alive'); else cell.classList.add('dead'); if(scan) cell.classList.add('scanning'); el.appendChild(cell); }); }
+  function renderActive(){ const el=document.getElementById('ac-active'); el.innerHTML=''; const act=CANDS.filter(c=>c.active); act.forEach(c=>{ const cell=document.createElement('div'); cell.className='grid-cell alive'; cell.textContent=c.name.replace('AutoConfig','').replace('ChatConfig',''); el.appendChild(cell); }); }
+  function rebuild(n){ rebuildLog('ac-log', STEPS.slice(0,n).map(s=>s.desc)); document.getElementById('ac-candidates').innerHTML=''; document.getElementById('ac-active').innerHTML=''; if(n>0){ const s=STEPS[n-1]; if(s.showCands) renderCands(s.scan); if(s.showActive) renderActive(); } document.getElementById('ac-prev').disabled=(n===0); document.getElementById('ac-next').disabled=(n===STEPS.length); document.getElementById('ac-step').textContent='第 '+n+' / '+STEPS.length+' 步'; }
+  return {
+    reset(){ if(timer){clearInterval(timer);timer=null;document.getElementById('ac-auto').textContent='⏩ 自动播放';} step=0; clearLog('ac-log'); rebuild(0); },
+    next(){ if(step<STEPS.length){step++; rebuild(step);} },
+    prev(){ if(step>0){step--; rebuild(step);} },
+    toggleAuto(){ const btn=document.getElementById('ac-auto'); if(timer){clearInterval(timer);timer=null;btn.textContent='⏩ 自动播放';return;} btn.textContent='⏸ 暂停'; timer=setInterval(()=>{ if(step<STEPS.length) acAnim.next(); else {clearInterval(timer);timer=null;btn.textContent='⏩ 自动播放';} },2200); }
+  };
+})();
+acAnim.reset();
+
+/* =========================================================
+ *  Q10 B+ 树等值查询 + 回表
+ * =======================================================*/
+const btAnim = (() => {
+  // 索引 idx_age,根节点:[20 | 40],叶子三组:[10,15,20]-[25,30,35]-[40,45,50]
+  const STEPS=[
+    {desc:'<span class="hl">查询 WHERE age = 35</span>。从根节点开始,根节点有两个 key:20、40。', rootHi:[0,1], leafHi:[], matchRoot:-1, matchLeaf:-1, result:''},
+    {desc:'<span class="hl">根节点二分:</span>35 &gt; 20,继续比较;35 &lt; 40,走中间子节点(指向 [25,30,35])。', rootHi:[1], leafHi:[], matchRoot:1, matchLeaf:-1, result:''},
+    {desc:'<span class="highlight">叶子节点查找:</span>在 [25,30,35] 中定位到 35,命中!拿到主键 id=7。', rootHi:[], leafHi:[2], matchRoot:1, matchLeaf:2, result:''},
+    {desc:'<span class="warn">需要回表?</span>查询要 SELECT name,age,但 idx_age 只存 age+id。name 不在索引里 → <span class="kw">回表</span>:拿 id=7 去聚簇索引查完整行。<br>如果是覆盖索引(SELECT 只取 age),Extra 会显示 Using index,无需回表。', rootHi:[], leafHi:[2], matchRoot:1, matchLeaf:2, result:'<span class="warn">回表</span>:id=7 → 聚簇索引 → 取 name'}
+  ];
+  let step=0;
+  const ROOT_KEYS=[20,40];
+  const LEAVES=[[10,15,20],[25,30,35],[40,45,50]];
+  function render(s){
+    const root=document.getElementById('bt-root'); root.innerHTML='';
+    const rn=document.createElement('div'); rn.className='btree-node'; rn.id='bt-root-node';
+    ROOT_KEYS.forEach((k,i)=>{ const span=document.createElement('span'); span.className='btree-key'; if(s.rootHi.includes(i))span.classList.add('highlight'); span.textContent=k; rn.appendChild(span); if(i<ROOT_KEYS.length-1){ const sep=document.createElement('span'); sep.style.color='#6b7280'; sep.textContent='|'; rn.appendChild(sep); } });
+    root.appendChild(rn);
+    const leaf=document.getElementById('bt-leaf'); leaf.innerHTML='';
+    LEAVES.forEach((grp,gi)=>{ const ln=document.createElement('div'); ln.className='btree-node leaf'; if(s.matchRoot===gi) ln.classList.add('highlight'); grp.forEach((k,ki)=>{ const span=document.createElement('span'); span.className='btree-key'; if(s.matchLeaf>=0 && gi===s.matchRoot && ki===s.matchLeaf) span.classList.add('match'); span.textContent=k; ln.appendChild(span); if(ki<grp.length-1){const sep=document.createElement('span');sep.style.color='#6b7280';sep.textContent='|';ln.appendChild(sep);} }); leaf.appendChild(ln); });
+    document.getElementById('bt-result').innerHTML = s.result ? s.result : '<span style="color:#6b7280;">(查询进行中...)</span>';
+  }
+  function rebuild(n){ rebuildLog('bt-log', STEPS.slice(0,n).map(s=>s.desc)); if(n>0) render(STEPS[n-1]); else { document.getElementById('bt-root').innerHTML=''; document.getElementById('bt-leaf').innerHTML=''; document.getElementById('bt-result').innerHTML='<span style="color:#6b7280;">(点击下一步开始)</span>'; } document.getElementById('bt-prev').disabled=(n===0); document.getElementById('bt-next').disabled=(n===STEPS.length); document.getElementById('bt-step').textContent='第 '+n+' / '+STEPS.length+' 步'; }
+  return {
+    reset(){ step=0; clearLog('bt-log'); rebuild(0); },
+    next(){ if(step<STEPS.length){step++; rebuild(step);} },
+    prev(){ if(step>0){step--; rebuild(step);} }
+  };
+})();
+btAnim.reset();
+
+/* =========================================================
+ *  Q11 explain 对比
+ * =======================================================*/
+const exAnim = (() => {
+  const STEPS=[
+    {desc:'<span class="warn">加索引前:</span>无索引,全表扫描。<span class="kw">type=ALL</span>(最差),key=NULL(没走索引),rows=100万(全表行数)。', table:{type:'<span class="bad">ALL</span>', key:'<span class="bad">NULL</span>', rows:'<span class="bad">1,000,000</span>', extra:'Using where'}},
+    {desc:'<span class="hl">执行 ALTER TABLE 加索引:</span>CREATE INDEX idx_age ON users(age);', table:{type:'-',key:'-',rows:'-',extra:'<span style="color:#9ca3af;">建索引中...</span>'}},
+    {desc:'<span class="ok">加索引后:</span>走了 idx_age。<span class="kw">type=ref</span>(等值匹配,好),key=idx_age,rows 大幅下降到约 50(只有符合条件的),Extra 可能是 Using index(覆盖) 或 Using where。', table:{type:'<span class="ok">ref</span>', key:'<span class="ok">idx_age</span>', rows:'<span class="ok">~50</span>', extra:'<span class="ok">Using index</span>'}}
+  ];
+  let step=0;
+  function render(s){
+    const t=s.table;
+    document.getElementById('ex-table-wrapper').innerHTML=
+      '<table class="data-table"><thead><tr><th>id</th><th>select_type</th><th>table</th><th>type</th><th>key</th><th>rows</th><th>Extra</th></tr></thead>'+
+      '<tbody><tr class="highlight"><td>1</td><td>SIMPLE</td><td>users</td><td>'+t.type+'</td><td>'+t.key+'</td><td>'+t.rows+'</td><td>'+t.extra+'</td></tr></tbody></table>';
+  }
+  function rebuild(n){ rebuildLog('ex-log', STEPS.slice(0,n).map(s=>s.desc)); if(n>0) render(STEPS[n-1]); else document.getElementById('ex-table-wrapper').innerHTML=''; document.getElementById('ex-prev').disabled=(n===0); document.getElementById('ex-next').disabled=(n===STEPS.length); document.getElementById('ex-step').textContent='第 '+n+' / '+STEPS.length+' 步'; }
+  return {
+    reset(){ step=0; clearLog('ex-log'); rebuild(0); },
+    next(){ if(step<STEPS.length){step++; rebuild(step);} },
+    prev(){ if(step>0){step--; rebuild(step);} }
+  };
+})();
+exAnim.reset();
+
+/* =========================================================
+ *  Q12 缓存穿透/击穿/雪崩
+ * =======================================================*/
+const cache12Anim = (() => {
+  const SCENARIOS={
+    penetrate:{ name:'穿透', step:1, redisMiss:true, dbMiss:true, dbHit:false,
+      desc:'<span class="warn">缓存穿透:</span>查 id=-1(根本不存在),Redis 没有 → 打到 MySQL → MySQL 也没有。每次请求都穿透。',
+      sol:'<span class="ok">解法:</span>① 缓存空值(短过期)② <span class="kw">布隆过滤器</span>前置过滤 ③ 参数校验',
+      solBg:'#1e3a5f' },
+    break:{ name:'击穿', step:2, redisMiss:true, dbMiss:false, dbHit:true,
+      desc:'<span class="warn">缓存击穿:</span>热点 key 过期瞬间,海量并发同时打 MySQL。区别于穿透:数据<span class="em">存在</span>,只是缓存刚失效。',
+      sol:'<span class="ok">解法:</span>① <span class="kw">互斥锁</span>(只放一个查 DB)② 热点 key 永不过期 ③ 逻辑过期后台异步刷',
+      solBg:'#78350f' },
+    avalanche:{ name:'雪崩', step:3, redisMiss:true, dbMiss:false, dbHit:true,
+      desc:'<span class="warn">缓存雪崩:</span>大量 key 同时过期(或 Redis 整体挂了),MySQL 瞬间被海量请求压垮。',
+      sol:'<span class="ok">解法:</span>① 过期时间<span class="kw">加随机数</span> ② Redis 集群高可用 ③ 多级缓存(Caffeine+Redis)④ 限流熔断',
+      solBg:'#7f1d1d' }
+  };
+  function renderPkts(n){ const el=document.getElementById('c12-reqs'); el.innerHTML=''; for(let i=0;i<n;i++){ const p=document.createElement('span'); p.className='req-pt'; el.appendChild(p); } }
+  return {
+    show(key){
+      const s=SCENARIOS[key];
+      clearLog('c12-log');
+      appendStep('c12-log', s.step, s.desc);
+      const n = key==='penetrate'?2 : (key==='break'?6 : 10);
+      renderPkts(n);
+      document.getElementById('c12-redis').classList.add('miss');
+      document.getElementById('c12-redis').classList.remove('hit');
+      if(s.dbHit){ document.getElementById('c12-db').classList.add('miss'); document.getElementById('c12-db').classList.remove('hit'); }
+      const sol=document.getElementById('c12-solution');
+      sol.innerHTML=s.sol; sol.style.background=s.solBg; sol.style.color='#e6e6e6'; sol.style.display='block';
+      document.getElementById('c12-step').textContent='场景:'+s.name;
+    },
+    reset(){
+      clearLog('c12-log');
+      ['c12-redis','c12-db'].forEach(id=>{ const el=document.getElementById(id); el.classList.remove('miss','hit'); });
+      document.getElementById('c12-reqs').innerHTML='';
+      document.getElementById('c12-solution').style.display='none';
+      document.getElementById('c12-step').textContent='';
+    }
+  };
+})();
+
+/* =========================================================
+ *  Q13 SSE 流式时序
+ * =======================================================*/
+const sseAnim = (() => {
+  const TOKENS=['北','京','今天','晴天',',','气温','28','度'];
+  const STEPS=[
+    {desc:'<span class="hl">客户端发起 SSE 请求:</span>HTTP GET,Accept: text/event-stream。Spring AI 接收,调用 chatModel.stream(prompt)。', msg:'客户端 → Spring AI', dir:'lr', from:0, to:1, color:'success'},
+    {desc:'<span class="hl">Spring AI 调 LLM API:</span>以流式方式请求,LLM 开始逐 token 生成。', msg:'Spring AI → LLM (stream)', dir:'lr', from:1, to:2, color:'success'},
+    {desc:'<span class="highlight">LLM 逐 token 返回:</span>每个 token 立刻 push 给 Spring AI(Spring AI 不等全部生成完)。', msg:'LLM → Spring AI: token=北京', dir:'rl', from:2, to:1, color:'success', tkIdx:0},
+    {desc:'<span class="ok">Spring AI 转发给客户端:</span>每收到一个 token 就立刻通过 SSE 推给客户端。首 token 延迟极低,用户体验好。', msg:'Spring AI → 客户端: 北京', dir:'rl', from:1, to:0, color:'success', tkIdx:0},
+    {desc:'<span class="ok">✓ 持续流式传输...</span>所有 token 依次 push。客户端用 EventSource 监听,逐字渲染。<span class="em">对比非流式:要等 LLM 全部生成才返回,首字节延迟高。</span>', msg:'token 2-8 依次流式返回...', dir:'rl', from:1, to:0, color:'success', tkIdx:8}
+  ];
+  let step=0, timer=null;
+  function render(s){
+    // token 累积显示
+    const tk=document.getElementById('sse-tokens');
+    if(s.tkIdx!==undefined){ tk.innerHTML='LLM 输出: <span style="color:#34d399;">'+TOKENS.slice(0,s.tkIdx+1).join('')+'</span>' + (s.tkIdx<8?'<span style="color:#60a5fa;">▌</span>':''); }
+    else { tk.innerHTML=''; }
+  }
+  function rebuild(n){
+    rebuildLog('sse-log', STEPS.slice(0,n).map(s=>s.desc));
+    // token 显示当前步的累积
+    const tk=document.getElementById('sse-tokens');
+    if(n>0){ const last=STEPS[n-1]; if(last.tkIdx!==undefined) tk.innerHTML='LLM 输出: <span style="color:#34d399;">'+TOKENS.slice(0,last.tkIdx+1).join('')+'</span>'+ (last.tkIdx<8?'<span style="color:#60a5fa;">▌</span>':''); else tk.innerHTML=''; }
+    else tk.innerHTML='';
+    document.getElementById('sse-prev').disabled=(n===0);
+    document.getElementById('sse-next').disabled=(n===STEPS.length);
+    document.getElementById('sse-step').textContent='第 '+n+' / '+STEPS.length+' 步';
+  }
+  return {
+    reset(){ if(timer){clearInterval(timer);timer=null;document.getElementById('sse-auto').textContent='⏩ 自动播放';} step=0; clearLog('sse-log'); rebuild(0); },
+    next(){ if(step<STEPS.length){step++; rebuild(step);} },
+    prev(){ if(step>0){step--; rebuild(step);} },
+    toggleAuto(){ const btn=document.getElementById('sse-auto'); if(timer){clearInterval(timer);timer=null;btn.textContent='⏩ 自动播放';return;} btn.textContent='⏸ 暂停'; timer=setInterval(()=>{ if(step<STEPS.length) sseAnim.next(); else {clearInterval(timer);timer=null;btn.textContent='⏩ 自动播放';} },2000); }
+  };
+})();
+sseAnim.reset();
+
+/* =========================================================
+ *  Q14 分层记忆架构
+ * =======================================================*/
+const memAnim = (() => {
+  const LAYERS=['layer-work','layer-summary','layer-vector','layer-profile'];
+  const STEPS=[
+    {desc:'<span class="hl">第 1 层 · 工作记忆:</span>最近 5-10 轮原文消息,每次请求必带。响应最快但容量最小。类似人的"短期记忆"。', active:[0]},
+    {desc:'<span class="highlight">第 2 层 · 摘要记忆:</span>更早的对话用 LLM 压缩成几百字摘要。每 N 轮异步触发,避免上下文爆炸。', active:[1]},
+    {desc:'<span class="warn">第 3 层 · 向量记忆(RAG):</span>关键事实切片做 embedding 存 pgvector。新对话时检索 Top-K 相关片段注入 prompt。容量大、可长期检索。', active:[2]},
+    {desc:'<span class="ok">第 4 层 · 结构化记忆:</span>用户偏好、实体关系存关系表。用 function call 让 LLM 从对话中抽取(如"用户喜欢喝咖啡")。后续对话直接查库注入。', active:[3]}
+  ];
+  let step=0, timer=null;
+  function render(s){ LAYERS.forEach((id,i)=>{ const el=document.getElementById(id); if(s.active.includes(i)) el.classList.add('active'); else el.classList.remove('active'); }); }
+  function rebuild(n){ rebuildLog('mem-log', STEPS.slice(0,n).map(s=>s.desc)); if(n>0) render(STEPS[n-1]); else LAYERS.forEach(id=>document.getElementById(id).classList.remove('active')); document.getElementById('mem-prev').disabled=(n===0); document.getElementById('mem-next').disabled=(n===STEPS.length); document.getElementById('mem-step').textContent='第 '+n+' / '+STEPS.length+' 步'; }
+  return {
+    reset(){ if(timer){clearInterval(timer);timer=null;document.getElementById('mem-auto').textContent='⏩ 自动播放';} step=0; clearLog('mem-log'); rebuild(0); },
+    next(){ if(step<STEPS.length){step++; rebuild(step);} },
+    prev(){ if(step>0){step--; rebuild(step);} },
+    toggleAuto(){ const btn=document.getElementById('mem-auto'); if(timer){clearInterval(timer);timer=null;btn.textContent='⏩ 自动播放';return;} btn.textContent='⏸ 暂停'; timer=setInterval(()=>{ if(step<STEPS.length) memAnim.next(); else {clearInterval(timer);timer=null;btn.textContent='⏩ 自动播放';} },2200); }
+  };
+})();
+memAnim.reset();
+</script>
+
+</body>
+</html>

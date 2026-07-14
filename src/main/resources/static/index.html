@@ -1,0 +1,774 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI Agent 学习助手 - 人工确认机制演示</title>
+<style>
+/*
+  ================================================================
+  CSS 样式说明：
+  - 整体采用左右分栏：左侧聊天区，右侧链路追踪区
+  - 聊天气泡用不同的背景色区分用户和 AI
+  - 确认卡片有醒目的黄色边框和按钮
+  - 链路追踪用时间线样式展示每一步
+  ================================================================
+*/
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+body {
+  font-family: -apple-system, "Microsoft YaHei", sans-serif;
+  background: #f5f5f5;
+  color: #333;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ========== 顶部标题栏 ========== */
+.header {
+  background: #1a1a2e;
+  color: #fff;
+  padding: 12px 24px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-shrink: 0;
+}
+.header h1 { font-size: 18px; font-weight: 600; }
+.header .tag {
+  font-size: 12px;
+  background: #e94560;
+  padding: 2px 10px;
+  border-radius: 12px;
+}
+
+/* ========== 主体区域：左右分栏 ========== */
+.main {
+  flex: 1;
+  display: flex;
+  overflow: hidden;
+}
+
+/* ========== 左侧：聊天区 ========== */
+.chat-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid #ddd;
+  background: #fff;
+}
+
+/* 聊天消息列表 */
+.chat-messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* 单条消息容器 */
+.message {
+  display: flex;
+  gap: 10px;
+  max-width: 80%;
+}
+.message.user {
+  align-self: flex-end;
+  flex-direction: row-reverse;
+}
+.message .avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: bold;
+  color: #fff;
+  flex-shrink: 0;
+}
+.message.user .avatar { background: #0f3460; }
+.message.ai .avatar { background: #e94560; }
+.message .bubble {
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.message.user .bubble { background: #0f3460; color: #fff; }
+.message.ai .bubble { background: #f0f0f0; color: #333; }
+
+/* 系统提示消息 */
+.message.system .bubble {
+  background: #fff3cd;
+  border: 1px solid #ffc107;
+  color: #856404;
+  font-size: 13px;
+}
+
+/* ========== 确认卡片 ========== */
+.confirm-card {
+  background: #fffbe6;
+  border: 2px solid #faad14;
+  border-radius: 12px;
+  padding: 16px;
+  max-width: 80%;
+  align-self: flex-start;
+}
+.confirm-card .card-title {
+  font-weight: bold;
+  color: #d48806;
+  margin-bottom: 8px;
+  font-size: 14px;
+}
+.confirm-card .card-body {
+  font-size: 14px;
+  line-height: 1.6;
+  color: #333;
+  white-space: pre-wrap;
+  margin-bottom: 12px;
+}
+.confirm-card .card-actions {
+  display: flex;
+  gap: 10px;
+}
+.confirm-card .btn {
+  padding: 6px 20px;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 500;
+  transition: opacity 0.2s;
+}
+.confirm-card .btn:hover { opacity: 0.85; }
+.confirm-card .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-confirm { background: #52c41a; color: #fff; }
+.btn-cancel { background: #ff4d4f; color: #fff; }
+
+/* 确认结果 */
+.confirm-result {
+  margin-top: 10px;
+  padding: 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+.confirm-result.success { background: #f6ffed; border: 1px solid #b7eb8f; color: #389e0d; }
+.confirm-result.failed { background: #fff2f0; border: 1px solid #ffccc7; color: #cf1322; }
+.confirm-result.cancelled { background: #f5f5f5; border: 1px solid #d9d9d9; color: #8c8c8c; }
+
+/* ========== 输入区 ========== */
+.chat-input-area {
+  padding: 16px 20px;
+  border-top: 1px solid #ddd;
+  display: flex;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.chat-input-area input {
+  flex: 1;
+  padding: 10px 14px;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  font-size: 14px;
+  outline: none;
+}
+.chat-input-area input:focus { border-color: #0f3460; }
+.chat-input-area button {
+  padding: 10px 24px;
+  background: #0f3460;
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 500;
+}
+.chat-input-area button:hover { background: #1a4a8a; }
+.chat-input-area button:disabled { background: #aaa; cursor: not-allowed; }
+
+/* ========== 右侧：链路追踪区 ========== */
+.trace-panel {
+  width: 420px;
+  display: flex;
+  flex-direction: column;
+  background: #fafafa;
+  flex-shrink: 0;
+}
+.trace-panel .panel-header {
+  padding: 14px 20px;
+  background: #e8e8e8;
+  font-weight: bold;
+  font-size: 14px;
+  border-bottom: 1px solid #ddd;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.trace-panel .panel-header .dot {
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  background: #52c41a;
+}
+.trace-content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+}
+
+/* 链路时间线 */
+.trace-step {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 0;
+  position: relative;
+}
+.trace-step .step-line {
+  width: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+}
+.trace-step .step-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid #0f3460;
+  background: #fff;
+  flex-shrink: 0;
+  z-index: 1;
+}
+.trace-step .step-dot.active { background: #0f3460; }
+.trace-step .step-dot.success { background: #52c41a; border-color: #52c41a; }
+.trace-step .step-dot.error { background: #ff4d4f; border-color: #ff4d4f; }
+.trace-step .step-dot.warning { background: #faad14; border-color: #faad14; }
+.trace-step .step-connector {
+  width: 2px;
+  flex: 1;
+  background: #d9d9d9;
+  min-height: 8px;
+}
+
+.trace-step .step-content {
+  flex: 1;
+  padding-bottom: 16px;
+}
+.step-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1a1a2e;
+  margin-bottom: 4px;
+}
+.step-detail {
+  font-size: 12px;
+  color: #666;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+  background: #fff;
+  padding: 8px;
+  border-radius: 6px;
+  border: 1px solid #eee;
+  max-height: 200px;
+  overflow-y: auto;
+}
+.step-detail code {
+  background: #f0f0f0;
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-size: 11px;
+}
+
+/* ========== 空状态提示 ========== */
+.empty-hint {
+  text-align: center;
+  color: #999;
+  margin-top: 40px;
+  font-size: 13px;
+  line-height: 2;
+}
+
+/* ========== 会话信息 ========== */
+.session-info {
+  padding: 10px 20px;
+  background: #f0f2f5;
+  font-size: 12px;
+  color: #666;
+  border-bottom: 1px solid #ddd;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.session-info .session-id {
+  font-family: monospace;
+  color: #0f3460;
+}
+</style>
+</head>
+<body>
+
+<!-- ========== 顶部标题栏 ========== -->
+<div class="header">
+  <h1>AI Agent 学习助手</h1>
+  <span class="tag">人工确认机制演示</span>
+</div>
+
+<!-- ========== 主体：左右分栏 ========== -->
+<div class="main">
+
+  <!-- ===== 左侧：聊天区 ===== -->
+  <div class="chat-panel">
+    <!-- 会话信息 -->
+    <div class="session-info">
+      <span>会话ID: <span class="session-id" id="sessionId">等待首次消息...</span></span>
+      <span id="statusText">就绪</span>
+    </div>
+
+    <!-- 聊天消息列表 -->
+    <div class="chat-messages" id="chatMessages">
+      <div class="empty-hint">
+        试试以下消息来体验不同链路:<br>
+        - "现在几点了?" (查询型工具, 直接执行)<br>
+        - "帮我算一下 123 * 456" (查询型工具)<br>
+        - "请用短信通知张三订单已发货" (动作型工具, 需要确认)<br>
+        - "帮我查一下用户ID为1的用户信息" (数据库查询工具)
+      </div>
+    </div>
+
+    <!-- 输入区 -->
+    <div class="chat-input-area">
+      <input type="text" id="userInput" placeholder="输入消息, 回车发送..."
+             onkeydown="if(event.key==='Enter') sendMessage()" />
+      <button id="sendBtn" onclick="sendMessage()">发送</button>
+    </div>
+  </div>
+
+  <!-- ===== 右侧：链路追踪区 ===== -->
+  <div class="trace-panel">
+    <div class="panel-header">
+      <span class="dot"></span>
+      链路追踪 (从发送到响应的完整过程)
+    </div>
+    <div class="trace-content" id="traceContent">
+      <div class="empty-hint">发送消息后, 这里会实时展示后端处理链路</div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+/*
+  ================================================================
+  JavaScript 逻辑说明:
+  - sendMessage(): 发送用户消息, 调用 /api/chat/tools
+  - handleConfirm(): 用户点击确认, 调用 /api/pending-actions/{id}/confirm
+  - handleCancel(): 用户点击取消, 调用 /api/pending-actions/{id}/cancel
+  - addTraceStep(): 在右侧添加链路追踪步骤
+
+  每次请求都会在右侧实时展示:
+    1. 前端发送的请求参数
+    2. 后端接收到的参数解析
+    3. 模型调用过程
+    4. 工具调用结果 (查询型 or 动作型)
+    5. 最终响应
+  ================================================================
+*/
+
+// 全局状态
+let conversationId = null;
+
+// ========== 发送消息 ==========
+async function sendMessage() {
+  const input = document.getElementById('userInput');
+  const message = input.value.trim();
+  if (!message) return;
+
+  input.value = '';
+  document.getElementById('sendBtn').disabled = true;
+  document.getElementById('statusText').textContent = '请求中...';
+
+  // 清空右侧链路追踪
+  clearTrace();
+
+  // 在聊天区显示用户消息
+  appendUserMessage(message);
+
+  // 链路追踪步骤 1: 前端发送请求
+  addTraceStep('frontend-send', '前端发送请求', 'active',
+    'POST /api/chat/tools\n' +
+    'Content-Type: application/json\n\n' +
+    '请求体:\n' +
+    JSON.stringify({
+      conversationId: conversationId || '(null, 首次请求)',
+      message: message
+    }, null, 2));
+
+  try {
+    // 链路追踪步骤 2: 后端接收参数
+    addTraceStep('backend-receive', '后端接收并解析参数', 'active',
+      'ChatController.chatWithTools()\n' +
+      '  → @Valid @RequestBody ChatRequest\n' +
+      '  → conversationId: ' + (conversationId || 'null (将创建新会话)') + '\n' +
+      '  → message: "' + message + '"\n\n' +
+      'ChatRequest 是一个 Java record:\n' +
+      '  public record ChatRequest(\n' +
+      '    String conversationId,\n' +
+      '    @NotBlank String message\n' +
+      '  ) {}');
+
+    // 链路追踪步骤 3: Service 处理
+    addTraceStep('service-process', 'ToolCallingChatService 处理', 'active',
+      '1. 解析/创建会话 (conversationId)\n' +
+      '2. 保存用户消息到 chat_message 表\n' +
+      '3. 构造 messages (system prompt + 历史消息)\n' +
+      '4. 第一次请求模型 (带 tools schema)');
+
+    // 链路追踪步骤 4: 调用模型
+    addTraceStep('model-call', '调用大模型 (第1次)', 'active',
+      'POST http://127.0.0.1:8080/v1/chat/completions\n\n' +
+      '请求体包含:\n' +
+      '  model: Qwen3.6-27B-Q3_K_M.gguf\n' +
+      '  temperature: 0.1\n' +
+      '  stream: false\n' +
+      '  messages: [system, ...history, user]\n' +
+      '  tools: [getCurrentTime, calculate, queryUserById,\n' +
+      '          queryOrderStatus, sendNotification]\n' +
+      '  tool_choice: "auto"');
+
+    // 真正发送请求
+    const startTime = Date.now();
+    const response = await fetch('/api/chat/tools', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        conversationId: conversationId,
+        message: message
+      })
+    });
+    const costMs = Date.now() - startTime;
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      throw new Error('HTTP ' + response.status + ': ' + errorText);
+    }
+
+    const data = await response.json();
+
+    // 更新会话ID
+    conversationId = data.conversationId;
+    document.getElementById('sessionId').textContent = conversationId;
+
+    // 链路追踪步骤 5: 模型响应
+    updateTraceStep('model-call', '大模型响应 (第1次)', 'success',
+      '模型返回耗时: ' + costMs + 'ms\n\n' +
+      '模型决策:\n' +
+      (data.requiresConfirmation
+        ? '  → 返回 tool_calls (sendNotification)\n  → 后端识别为动作型工具, 拦截!'
+        : '  → 可能返回 tool_calls (查询型) 或直接 content'));
+
+    // 判断是否需要确认
+    if (data.requiresConfirmation) {
+      // ===== 动作型工具: 需要人工确认 =====
+      handleActionToolResponse(data, costMs);
+    } else {
+      // ===== 查询型工具或普通回答 =====
+      handleNormalResponse(data, costMs);
+    }
+
+  } catch (error) {
+    updateTraceStep('model-call', '请求失败', 'error', error.message);
+    appendAiMessage('请求失败: ' + error.message);
+  } finally {
+    document.getElementById('sendBtn').disabled = false;
+    document.getElementById('statusText').textContent = '就绪';
+  }
+}
+
+// ========== 处理普通响应 (查询型工具) ==========
+function handleNormalResponse(data, costMs) {
+  // 链路追踪: 工具执行 (如果有的话)
+  addTraceStep('tool-execute', '工具执行 (查询型, 直接执行)', 'success',
+    '查询型工具 isActionTool() = false\n' +
+    '后端直接执行工具, 不需要人工确认\n\n' +
+    '执行流程:\n' +
+    '  ToolRegistry.execute(toolName, arguments)\n' +
+    '  → 工具返回结果\n' +
+    '  → 结果作为 role=tool 消息追加\n' +
+    '  → 第二次请求模型 (不带 tools)');
+
+  // 链路追踪: 最终响应
+  addTraceStep('final-response', '最终响应', 'success',
+    '总耗时: ' + costMs + 'ms\n\n' +
+    'ChatResponse:\n' +
+    JSON.stringify(data, null, 2));
+
+  appendAiMessage(data.answer);
+}
+
+// ========== 处理动作型工具响应 (需要确认) ==========
+function handleActionToolResponse(data, costMs) {
+  // 链路追踪: 拦截
+  addTraceStep('tool-intercept', '动作型工具拦截!', 'warning',
+    'isActionTool() = true\n\n' +
+    '后端不直接执行工具!\n' +
+    '而是创建 pending_action:\n' +
+    '  PendingActionService.createPending()\n' +
+    '  → 保存到 pending_action 表\n' +
+    '  → status = PENDING\n' +
+    '  → 返回确认提示给用户\n\n' +
+    'pendingActionId: ' + data.pendingActionId + '\n' +
+    'requiresConfirmation: ' + data.requiresConfirmation);
+
+  // 链路追踪: 等待用户确认
+  addTraceStep('wait-confirm', '等待用户确认...', 'active',
+    '用户需要选择:\n' +
+    '  确认 → POST /api/pending-actions/' + data.pendingActionId + '/confirm\n' +
+    '  取消 → POST /api/pending-actions/' + data.pendingActionId + '/cancel\n\n' +
+    '状态: PENDING');
+
+  // 在聊天区显示确认卡片
+  appendConfirmCard(data.pendingActionId, data.answer);
+}
+
+// ========== 用户确认 ==========
+async function handleConfirm(id, btnConfirm, btnCancel) {
+  btnConfirm.disabled = true;
+  btnCancel.disabled = true;
+  document.getElementById('statusText').textContent = '执行中...';
+
+  // 链路追踪: 用户确认
+  updateTraceStep('wait-confirm', '用户已确认!', 'success',
+    'POST /api/pending-actions/' + id + '/confirm\n\n' +
+    '后端处理流程:\n' +
+    '  1. PendingActionService.confirm(' + id + ')\n' +
+    '  2. 查出 pending_action 记录\n' +
+    '  3. 校验 status = PENDING\n' +
+    '  4. 更新 status = CONFIRMED, 记录 confirmedAt\n' +
+    '  5. 解析 argumentsJson → JsonNode\n' +
+    '  6. ToolRegistry.execute(toolName, arguments)\n' +
+    '  7. 更新 status = EXECUTED/FAILED\n' +
+    '  8. 写审计日志到 tool_call_log 表');
+
+  addTraceStep('execute-tool', '真正执行工具...', 'active',
+    'PendingActionService.confirm() 内部:\n' +
+    '  → objectMapper.readTree(argumentsJson)\n' +
+    '  → toolRegistry.execute(toolName, arguments)\n' +
+    '  → SendNotificationTool.execute(arguments)');
+
+  try {
+    const response = await fetch('/api/pending-actions/' + id + '/confirm', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' }
+    });
+    const data = await response.json();
+
+    if (data.status === 'EXECUTED') {
+      updateTraceStep('execute-tool', '工具执行成功!', 'success',
+        'status: EXECUTED\n' +
+        'confirmedAt: ' + data.confirmedAt + '\n' +
+        'executedAt: ' + data.executedAt + '\n\n' +
+        '工具返回结果:\n' +
+        (data.resultJson ? JSON.stringify(JSON.parse(data.resultJson), null, 2) : '(空)'));
+
+      updateConfirmResult(id, 'success',
+        '执行成功!\n' +
+        '状态: ' + data.status + '\n' +
+        '确认时间: ' + data.confirmedAt + '\n' +
+        '执行时间: ' + data.executedAt);
+
+      appendAiMessage('工具已执行成功。通知已发送(模拟)。');
+
+    } else if (data.status === 'FAILED') {
+      updateTraceStep('execute-tool', '工具执行失败', 'error',
+        'status: FAILED\n' +
+        'error: ' + data.errorMessage);
+
+      updateConfirmResult(id, 'failed',
+        '执行失败!\n' +
+        '错误: ' + data.errorMessage);
+
+      appendAiMessage('工具执行失败: ' + data.errorMessage);
+    }
+
+  } catch (error) {
+    updateTraceStep('execute-tool', '请求异常', 'error', error.message);
+    updateConfirmResult(id, 'failed', '请求异常: ' + error.message);
+  } finally {
+    document.getElementById('statusText').textContent = '就绪';
+  }
+}
+
+// ========== 用户取消 ==========
+async function handleCancel(id, btnConfirm, btnCancel) {
+  btnConfirm.disabled = true;
+  btnCancel.disabled = true;
+  document.getElementById('statusText').textContent = '取消中...';
+
+  updateTraceStep('wait-confirm', '用户已取消', 'error',
+    'POST /api/pending-actions/' + id + '/cancel\n\n' +
+    '后端处理:\n' +
+    '  1. PendingActionService.cancel(' + id + ')\n' +
+    '  2. 校验 status = PENDING\n' +
+    '  3. 更新 status = CANCELLED\n' +
+    '  4. 记录 cancelledAt\n' +
+    '  → 不执行工具');
+
+  try {
+    const response = await fetch('/api/pending-actions/' + id + '/cancel', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' }
+    });
+    const data = await response.json();
+
+    updateConfirmResult(id, 'cancelled',
+      '已取消\n' +
+      '状态: ' + data.status + '\n' +
+      '取消时间: ' + data.cancelledAt);
+
+    appendAiMessage('操作已取消, 工具不会执行。');
+
+  } catch (error) {
+    updateConfirmResult(id, 'failed', '取消失败: ' + error.message);
+  } finally {
+    document.getElementById('statusText').textContent = '就绪';
+  }
+}
+
+// ================================================================
+// DOM 操作工具函数
+// ================================================================
+
+// 追加用户消息气泡
+function appendUserMessage(text) {
+  removeEmptyHint();
+  const div = document.createElement('div');
+  div.className = 'message user';
+  div.innerHTML = '<div class="avatar">你</div><div class="bubble">' + escapeHtml(text) + '</div>';
+  document.getElementById('chatMessages').appendChild(div);
+  scrollToBottom();
+}
+
+// 追加 AI 消息气泡
+function appendAiMessage(text) {
+  removeEmptyHint();
+  const div = document.createElement('div');
+  div.className = 'message ai';
+  div.innerHTML = '<div class="avatar">AI</div><div class="bubble">' + escapeHtml(text) + '</div>';
+  document.getElementById('chatMessages').appendChild(div);
+  scrollToBottom();
+}
+
+// 追加确认卡片
+function appendConfirmCard(id, confirmMessage) {
+  removeEmptyHint();
+  const card = document.createElement('div');
+  card.className = 'confirm-card';
+  card.id = 'confirm-card-' + id;
+  card.innerHTML =
+    '<div class="card-title">需要人工确认</div>' +
+    '<div class="card-body">' + escapeHtml(confirmMessage) + '</div>' +
+    '<div class="card-actions">' +
+    '  <button class="btn btn-confirm" id="btn-confirm-' + id + '">确认执行</button>' +
+    '  <button class="btn btn-cancel" id="btn-cancel-' + id + '">取消</button>' +
+    '</div>' +
+    '<div id="confirm-result-' + id + '"></div>';
+
+  document.getElementById('chatMessages').appendChild(card);
+
+  // 绑定按钮事件
+  const btnConfirm = document.getElementById('btn-confirm-' + id);
+  const btnCancel = document.getElementById('btn-cancel-' + id);
+  btnConfirm.onclick = function() { handleConfirm(id, btnConfirm, btnCancel); };
+  btnCancel.onclick = function() { handleCancel(id, btnConfirm, btnCancel); };
+
+  scrollToBottom();
+}
+
+// 更新确认结果
+function updateConfirmResult(id, type, text) {
+  const resultDiv = document.getElementById('confirm-result-' + id);
+  if (resultDiv) {
+    resultDiv.innerHTML = '<div class="confirm-result ' + type + '">' + escapeHtml(text) + '</div>';
+  }
+  scrollToBottom();
+}
+
+// ================================================================
+// 链路追踪 DOM 操作
+// ================================================================
+
+let traceStepIndex = 0;
+
+function clearTrace() {
+  document.getElementById('traceContent').innerHTML = '';
+  traceStepIndex = 0;
+}
+
+function addTraceStep(id, title, dotClass, detail) {
+  traceStepIndex++;
+  const container = document.getElementById('traceContent');
+
+  const step = document.createElement('div');
+  step.className = 'trace-step';
+  step.id = 'trace-' + id;
+  step.innerHTML =
+    '<div class="step-line">' +
+    '  <div class="step-dot ' + dotClass + '"></div>' +
+    '  <div class="step-connector"></div>' +
+    '</div>' +
+    '<div class="step-content">' +
+    '  <div class="step-title">' + traceStepIndex + '. ' + escapeHtml(title) + '</div>' +
+    '  <div class="step-detail">' + escapeHtml(detail) + '</div>' +
+    '</div>';
+
+  container.appendChild(step);
+  container.scrollTop = container.scrollHeight;
+}
+
+function updateTraceStep(id, title, dotClass, detail) {
+  const step = document.getElementById('trace-' + id);
+  if (!step) return;
+
+  const dot = step.querySelector('.step-dot');
+  dot.className = 'step-dot ' + dotClass;
+
+  const titleEl = step.querySelector('.step-title');
+  titleEl.textContent = traceStepIndex + '. ' + title;
+
+  const detailEl = step.querySelector('.step-detail');
+  detailEl.textContent = detail;
+}
+
+// ================================================================
+// 工具函数
+// ================================================================
+
+function escapeHtml(text) {
+  const div = document.createElement('div');
+  div.textContent = text;
+  return div.innerHTML;
+}
+
+function scrollToBottom() {
+  const el = document.getElementById('chatMessages');
+  el.scrollTop = el.scrollHeight;
+}
+
+function removeEmptyHint() {
+  const hint = document.querySelector('.empty-hint');
+  if (hint) hint.remove();
+}
+</script>
+
+</body>
+</html>

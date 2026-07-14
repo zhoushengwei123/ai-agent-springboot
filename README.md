@@ -1,449 +1,151 @@
-# AI Agent Spring Boot 入门项目
+# ai-agent-springboot
 
-这是给 Java 后端转 AI Agent 的第一阶段练习项目。
+> 生产级 AI Agent 后端,深度实践 Spring AI 2.0 + LangGraph4j,从手写实现到框架原生,双轨对照学习与落地。
 
-## 当前功能
+[![Java](https://img.shields.io/badge/Java-17-orange)](https://openjdk.org/)
+[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.0.0-green)](https://spring.io/projects/spring-boot)
+[![Spring AI](https://img.shields.io/badge/Spring%20AI-2.0.0-green)](https://spring.io/projects/spring-ai)
+[![License](https://img.shields.io/badge/License-MIT-blue)]()
 
-- `POST /api/chat`
-- `POST /api/chat/stream`
-- Spring Boot 调用 OpenAI 兼容 Chat API
-- 默认连接本地 llama.cpp / Qwen 模型
-- 支持通过环境变量切换 DeepSeek、Qwen API 或其他兼容服务
-- 使用 MyBatis-Plus 访问 MySQL
-- System Prompt 外置到 `application.yml`
-- Prompt 支持名称和版本配置
-- 日志写入 `logs/app.log`
-- 多轮对话保存到 MySQL
-- Tool Calling 基础接口 `/api/chat/tools`
-- 已实现第一个工具 `getCurrentTime`
-- 已实现安全四则运算工具 `calculate`
-- 已实现数据库查询工具 `queryUserById`
-- 已实现模拟通知工具 `sendNotification`
+---
 
-## 环境要求
+## 项目简介
 
-```text
-Java 17
-Maven 3.8+
+这是一个**生产级 AI Agent 后端项目**,目标是深入掌握生产级 Agent 内核机制 + Spring AI 2.0 框架,并落地到一个完整的**智能客服系统**(售后工单场景)。
+
+项目采用 **双轨并存**策略:
+- **手写版**(`service/`、`agent/`、`tool/` 包)—— 从零实现 Agent 内核,理解底层原理
+- **Spring AI 版**(`springai/` 子包)—— 用框架原生能力,对比工程化差异
+
+两套代码并存,互为对照基准,这是本项目的核心特色。
+
+## 技术栈
+
+| 类别 | 技术 | 版本 |
+|------|------|------|
+| 语言 / 框架 | Java | 17 |
+| | Spring Boot | 4.0.0 |
+| | Spring AI | 2.0.0 GA |
+| | Spring Framework | 7.x |
+| Agent 编排 | LangGraph4j | 状态机式 AgentGraph |
+| 工具协议 | MCP(Model Context Protocol) | Server & Client, Streamable HTTP |
+| 持久化 | PostgreSQL + pgvector | 业务数据 + 向量存储 |
+| | MyBatis-Plus | ORM |
+| 检索 | Elasticsearch + IK 分词 | 全文检索 + 混合召回 |
+| | HNSW 索引 | 向量近似最近邻 |
+| 缓存 | Redis | 两级缓存(Caffeine + Redis) |
+| 消息队列 | Kafka | 长期记忆 embedding 异步投递 |
+| 重排 | TEI(Text Embeddings Inference) | bge-reranker Cross-Encoder |
+| 部署 | Docker | 容器化 |
+
+## 核心能力
+
+```
+✓ ReAct Agent          多轮工具调用,带循环截断与人工审批(PendingAction)
+✓ RAG 混合检索          向量召回(pgvector) + 关键词召回(ES) → RRF 融合 → Rerank 精排
+✓ AgentGraph 状态机     LangGraph4j 编排:意图 → 记忆 → Query改写 → 召回 → Plan → 执行 → 总结
+✓ 记忆系统             短期对话(滑动窗口) + 长期业务(重要度+时间衰减+来源可信度加权)
+✓ MCP Server/Client    工具调用 USB 标准接口,Streamable HTTP 传输
+✓ Token Budget 治理    输入预算 + Agent Run 累计预算,防 token 爆炸
+✓ Query 改写           SKIP/REWRITE/DECOMPRESS/DECOMPOSE 四种路由
+✓ 评测闭环             Agent / RAG 量化评估,效果可回归验证
+✓ 客服业务落地          工单、预约、风控、质检、Copilot、主动服务
 ```
 
-## 默认本地模型
+## 项目结构
 
-当前默认配置：
-
-```yaml
-server.port: 8081
-llm.chat.base-url: http://127.0.0.1:8080/v1
-llm.chat.model: Qwen3.6-27B-Q3_K_M.gguf
-llm.chat.api-key: local
+```
+src/main/java/com/example/aiagent/
+├── controller/             API 入口(41 个 Controller)
+├── service/                手写版核心服务
+├── agent/                  手写版 Agent 内核(ReAct、工具调用)
+├── springai/               Spring AI 2.0 版实现(双轨对照)
+│   ├── advisor/            Advisor 链
+│   ├── agent/              框架原生 Agent
+│   ├── rag/                Spring AI RAG
+│   ├── memory/             ChatMemory
+│   ├── multiagent/         多智能体
+│   ├── tool/               ToolCalling
+│   └── workflow/           工作流编排
+├── customer/               智能客服业务模块
+│   ├── agent/              客服 Agent(AgentGraph、Orchestration、Specialist)
+│   ├── rag/                客服 RAG(含 query-rewrite)
+│   ├── memory/             长期记忆(Kafka 投递链路)
+│   ├── intent/             意图识别(规则 + LLM + 训练模型)
+│   ├── ticket/             工单
+│   ├── appointment/        预约
+│   ├── risk/               风控
+│   ├── quality/            质检
+│   ├── copilot/            坐席助手
+│   └── proactive/          主动服务
+├── mcp/                    MCP Server/Client
+├── token/                  Token Budget 治理
+├── pgmapper/               pgvector 向量 Mapper
+└── config/                 配置类
 ```
 
-先启动你的本地模型：
+## 快速开始
 
-```powershell
-cd "C:\Users\dev\Documents\New project"
-.\start_qwen36_27b_q3_rag.ps1
+### 环境要求
+
+- JDK 17+
+- PostgreSQL 16 +(需安装 pgvector 扩展)
+- Redis 7+
+- Elasticsearch 8 +(需 IK 分词插件)
+- (可选)Kafka、TEI Rerank 服务
+- 一个 OpenAI 兼容的 LLM / Embedding 端点(如智谱 GLM、本地 llama.cpp)
+
+### 启动步骤
+
+```bash
+# 1. 克隆项目
+git clone https://github.com/zhou/ai-agent-springboot.git
+cd ai-agent-springboot
+
+# 2. 初始化数据库(执行 docs/sql/ 下的建表脚本)
+psql -U aiagent -d ai_agent -f docs/sql/customer-service-schema.sql
+
+# 3. 配置环境变量(LLM 端点和密钥)
+export LLM_CHAT_API_KEY=your_key
+export LLM_CHAT_BASE_URL=https://open.bigmodel.cn/api/paas/v4
+export LLM_CHAT_MODEL=glm-4.5
+
+# 4. 启动(可选依赖未启动时会自动降级,fail-open)
+./mvnw spring-boot:run
 ```
 
-再启动 Spring Boot：
+### 核心接口
 
-```powershell
-cd "C:\Users\dev\Documents\New project\ai-agent-springboot"
-mvn spring-boot:run
-```
+| 接口 | 说明 |
+|------|------|
+| `POST /api/chat` | 基础对话 |
+| `POST /api/chat/stream` | SSE 流式对话 |
+| `POST /api/agent/chat` | ReAct Agent(多轮工具调用) |
+| `GET /api/agent/runs/{id}` | 查询 Agent 运行状态 |
+| `POST /api/v1/cs/agent/chat-graph` | 客服 AgentGraph(状态机编排) |
+| `POST /api/v1/cs/rag/search` | 客服 RAG 混合检索 |
+| `POST /api/v1/cs/memory/recall` | 长期记忆召回 |
+| `POST /api/evaluation/run` | 评测运行 |
+| `POST /mcp` | MCP Server 端点 |
 
-## 切换到在线模型
+## 学习路线与文档
 
-```powershell
-$env:LLM_CHAT_BASE_URL="https://api.deepseek.com"
-$env:LLM_CHAT_MODEL="deepseek-chat"
-$env:LLM_CHAT_API_KEY="你的 DeepSeek API Key"
-mvn spring-boot:run
-```
+本项目按阶段推进,每个阶段交付**三件套**(阶段总结 + 代码阅读指南 + 八股文题目),完整文档在 [`docs/`](docs/) 下:
 
-## 本地部署 TEI Rerank
+- **学习主线总纲**:[`docs/agent-production-master-plan-v2.md`](docs/agent-production-master-plan-v2.md)
+- **客服产品化进度**:[`docs/customer-service-agent-productization-plan.md`](docs/customer-service-agent-productization-plan.md)
+- **阶段笔记(80+)**:[`docs/study-notes/`](docs/study-notes/) —— 每阶段的总结、代码精读、面试题
+- **数据库设计**:[`docs/customer-service-agent-database-design.md`](docs/customer-service-agent-database-design.md)
 
-结论：RAG 重排默认优先走 TEI，TEI 不可用时自动降级到 `llm-judge`。
+详见 [docs 目录索引](docs/README.md)。
 
-CPU 版启动：
+## 设计理念
 
-```powershell
-docker compose -f docker/docker-compose-tei.yml up -d
-```
+1. **双轨并存** —— 手写版理解原理,Spring AI 版对标工程实践,永不删除手写版
+2. **可解释、可审计** —— Agent 的"识别–召回–计划–执行–回答"全过程留痕
+3. **Fail-Open 降级** —— LLM / 检索 / Rerank 任一依赖故障,链路自动降级而非崩溃
+4. **量化评估** —— 每个能力点都有评测闭环,不靠感觉判断效果
 
-NVIDIA GPU 版启动（4070 Ti Super 推荐用这个）：
+## License
 
-```powershell
-docker compose -f docker/docker-compose-tei.yml -f docker/docker-compose-tei-gpu.yml up -d
-```
-
-验证 `/rerank`：
-
-```powershell
-Invoke-RestMethod `
-  -Uri "http://127.0.0.1:8082/rerank" `
-  -Method Post `
-  -ContentType "application/json; charset=utf-8" `
-  -Body '{"query":"退款需要什么材料","texts":["退货退款需要订单号和商品照片","今天天气不错"],"raw_scores":false}'
-```
-
-启动 GLM-5.2 + TEI：
-
-```powershell
-.\scripts\start-zai-glm52.ps1 -ApiKey "你的智谱 API Key"
-```
-
-临时退回 LLM-as-judge：
-
-```powershell
-$env:LLM_RAG_RERANK_PROVIDER="llm-judge"
-mvn spring-boot:run
-```
-
-提醒：CPU 版适合功能验证；正式压测建议用 GPU 版，否则 `BAAI/bge-reranker-v2-m3` 延迟会明显偏高。
-
-## 配置 System Prompt
-
-Prompt 不写死在 Java 代码里，统一放在：
-
-```yaml
-llm:
-  chat:
-    prompt-name: java-ai-agent-learning-assistant
-    prompt-version: v1.0.0
-    system-prompt: |
-      你是一个 Java 后端与 AI Agent 学习助手。
-      请遵守以下规则：
-      1. 回答必须使用中文。
-      2. 先给结论，再给关键原因。
-      3. 如果不确定，请明确说明不确定，不要编造。
-```
-
-企业项目里要记录 `prompt-name` 和 `prompt-version`，方便后续做日志追踪、效果评测、灰度和回滚。
-
-## 测试接口
-
-PowerShell：
-
-```powershell
-Invoke-RestMethod `
-  -Uri "http://localhost:8081/api/chat" `
-  -Method Post `
-  -ContentType "application/json; charset=utf-8" `
-  -Body '{"message":"请解释一下 Spring Boot 自动配置原理"}'
-```
-
-返回示例：
-
-```json
-{
-  "conversationId": "后端生成的会话 ID",
-  "answer": "Spring Boot 自动配置的核心是..."
-}
-```
-
-继续同一轮对话时，把上一次返回的 `conversationId` 带回来：
-
-```json
-{
-  "conversationId": "上一次返回的 conversationId",
-  "message": "继续解释它的核心注解"
-}
-```
-
-多轮对话当前保存到 MySQL。
-
-先创建数据库：
-
-```sql
-CREATE DATABASE ai_agent DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-```
-
-也可以直接执行项目里的建表脚本：
-
-```text
-docs/sql/mysql-schema.sql
-```
-
-启动前设置数据库密码：
-
-```powershell
-$env:MYSQL_HOST="localhost"
-$env:MYSQL_PORT="3306"
-$env:MYSQL_DATABASE="ai_agent"
-$env:MYSQL_USERNAME="root"
-$env:MYSQL_PASSWORD="你的 MySQL 密码"
-```
-
-如果使用当前远程 MySQL：
-
-```powershell
-$env:MYSQL_HOST="139.199.89.176"
-$env:MYSQL_PORT="3306"
-$env:MYSQL_DATABASE="ai_agent"
-$env:MYSQL_USERNAME="root"
-$env:MYSQL_PASSWORD="你的 MySQL 密码"
-```
-
-本地学习也可以使用未提交到 Git 的本地配置：
-
-```text
-config/application-local.yml
-```
-
-启动时指定：
-
-```powershell
-mvn spring-boot:run "-Dspring-boot.run.profiles=local"
-```
-
-项目使用的连接配置：
-
-```text
-jdbc:mysql://localhost:3306/ai_agent
-```
-
-当前会自动创建两张表：
-
-```text
-chat_session
-chat_message
-```
-
-提醒：
-
-```text
-spring.jpa.hibernate.ddl-auto=update 只适合学习和开发阶段。
-生产环境要用 Flyway 或 Liquibase 管理表结构。
-```
-
-## 测试流式接口
-
-PowerShell 里要用 `curl.exe`，不要用 `curl` 别名：
-
-```powershell
-curl.exe -N `
-  -X POST "http://localhost:8081/api/chat/stream" `
-  -H "Content-Type: application/json; charset=utf-8" `
-  -d "{\"message\":\"请解释一下 Spring Boot 自动配置原理\"}"
-```
-
-返回格式是 OpenAI 兼容 SSE，模型会边生成边返回：
-
-```text
-event: conversation
-data: {"conversationId":"..."}
-
-data: {"choices":[{"delta":{"content":"Spring"}}]}
-
-data: {"choices":[{"delta":{"content":" Boot"}}]}
-
-data:[DONE]
-```
-
-Apifox 识别到 `Content-Type: text/event-stream` 后，会按 SSE 解析。
-由于这里返回的是 OpenAI 兼容格式，Apifox 可以自动合并 `choices[0].delta.content`。
-
-继续同一轮流式对话时，在请求体里带上 `conversationId`：
-
-```json
-{
-  "conversationId": "上一次返回的 conversationId",
-  "message": "继续解释它的核心注解"
-}
-```
-
-## 测试工具调用接口
-
-接口：
-
-```text
-POST http://localhost:8081/api/chat/tools
-```
-
-请求体：
-
-```json
-{
-  "message": "现在几点？"
-}
-```
-
-PowerShell：
-
-```powershell
-Invoke-RestMethod `
-  -Uri "http://localhost:8081/api/chat/tools" `
-  -Method Post `
-  -ContentType "application/json; charset=utf-8" `
-  -Body '{"message":"现在几点？"}'
-```
-
-当前已注册工具：
-
-```text
-getCurrentTime
-calculate
-queryUserById
-```
-
-提醒：
-
-```text
-本地模型需要支持 OpenAI 兼容 tools/tool_calls，才能真正自动触发工具。
-如果模型没有返回 tool_calls，接口会退化为普通聊天回答。
-```
-
-计算工具测试 Body：
-
-```json
-{
-  "message": "帮我计算 128 * 36 + 520 等于多少"
-}
-```
-
-`calculate` 只支持安全四则运算：
-
-```text
-数字
-+ - * /
-小数点
-空格
-括号
-```
-
-用户查询工具测试 Body：
-
-```json
-{
-  "message": "帮我查询用户 1 的资料"
-}
-```
-
-使用 `queryUserById` 前，先确认 MySQL 已执行：
-
-```text
-docs/sql/mysql-schema.sql
-```
-
-该脚本会创建演示表：
-
-```text
-demo_user
-```
-
-## 测试稳定 JSON 输出
-
-接口：
-
-```text
-POST http://localhost:8081/api/prompt/json/intent
-```
-
-请求体：
-
-```json
-{
-  "message": "帮我写一个 Spring Boot Controller 示例"
-}
-```
-
-期望返回：
-
-```json
-{
-  "intent": "CODE_HELP",
-  "summary": "用户想要一个 Spring Boot Controller 代码示例",
-  "needTool": false,
-  "keywords": ["Spring Boot", "Controller", "示例"],
-  "confidence": 0.95
-}
-```
-
-这个接口用于练习结构化输出。后端会用 Jackson 解析模型返回内容，如果模型没有返回合法 JSON，接口会报错。
-
-## 测试不稳定 JSON 输出
-
-接口：
-
-```text
-POST http://localhost:8081/api/prompt/json/intent/loose
-```
-
-请求体：
-
-```json
-{
-  "message": "你随便分析一下：帮我查订单 1001 的物流状态，顺便解释为什么要用 JSON"
-}
-```
-
-这个接口故意放宽 Prompt、提高 temperature、关闭 `response_format`，用于观察不稳定情况。
-真实业务不要使用这个接口作为决策依据。
-
-## 测试只根据资料回答
-
-接口：
-
-```text
-POST http://localhost:8081/api/prompt/context/qa
-```
-
-资料中有答案：
-
-```json
-{
-  "question": "员工每年有几天年假？"
-}
-```
-
-期望返回：
-
-```json
-{
-  "answer": "员工入职满一年后，每年享有 5 天年假。",
-  "references": ["资料1"]
-}
-```
-
-资料中没有答案：
-
-```json
-{
-  "question": "员工每天几点上班？"
-}
-```
-
-期望返回：
-
-```json
-{
-  "answer": "资料中未提供。",
-  "references": []
-}
-```
-
-这个接口用于练习 RAG 的前置能力：把资料作为 context 注入 Prompt，并约束模型不能使用资料外信息。
-
-## 查看日志
-
-日志文件：
-
-```text
-logs/app.log
-```
-
-PowerShell 实时查看：
-
-```powershell
-Get-Content .\logs\app.log -Wait -Encoding UTF8
-```
-
-## 下一步
-
-下一课会继续加：
-
-- `calculate` 工具
-- 工具调用审计日志
-- 工具调用失败处理
-- 人工确认机制
+MIT

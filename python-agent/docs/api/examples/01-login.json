@@ -1,0 +1,174 @@
+{
+  "scenario": "乘客手机号+短信验证码登录",
+  "description": "B00 验收场景 1：覆盖 OTP 发送 → 验证 → JWT 返回 → 刷新 → 401/403。",
+  "steps": [
+    {
+      "step": 1,
+      "name": "发送短信验证码",
+      "request": {
+        "method": "POST",
+        "path": "/v1/auth/otp/send",
+        "headers": {
+          "Content-Type": "application/json",
+          "x-idempotency-key": "01J-login-send-001"
+        },
+        "body": {
+          "phone": "13800138000",
+          "scene": "LOGIN"
+        }
+      },
+      "response": {
+        "status": 202,
+        "body": {
+          "sent": true,
+          "retry_after_seconds": 60,
+          "scene": "LOGIN"
+        }
+      }
+    },
+    {
+      "step": 2,
+      "name": "校验验证码并签发 JWT",
+      "request": {
+        "method": "POST",
+        "path": "/v1/auth/otp/verify",
+        "headers": {
+          "Content-Type": "application/json",
+          "x-idempotency-key": "01J-login-verify-001"
+        },
+        "body": {
+          "phone": "13800138000",
+          "code": "123456",
+          "scene": "LOGIN"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "access_token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImstMSJ9.eyJzdWIiOiJ1LTIwMDEiLCJ0ZW5hbnRfaWQiOiJ0LTEwMDEiLCJyb2xlcyI6WyJwYXNzZW5nZXIiXSwiYXV0aF9sZXZlbCI6Ik9UUCIsInNlc3Npb25faWQiOiJzZXNzaW9uLTAwMSIsImlhdCI6MTc3ODQ1NjAwMCwiZXhwIjoxNzc4NDU5NjAwfQ.signature-placeholder",
+          "token_type": "Bearer",
+          "expires_in": 3600,
+          "refresh_token": "r-abc123def456",
+          "security_context": {
+            "user_id": "u-2001",
+            "tenant_id": "t-1001",
+            "roles": ["passenger"],
+            "department_id": null,
+            "city_codes": null,
+            "auth_level": "OTP",
+            "session_id": "session-001"
+          }
+        }
+      }
+    },
+    {
+      "step": 3,
+      "name": "验证码错误（401）",
+      "request": {
+        "method": "POST",
+        "path": "/v1/auth/otp/verify",
+        "headers": {
+          "Content-Type": "application/json",
+          "x-idempotency-key": "01J-login-verify-002"
+        },
+        "body": {
+          "phone": "13800138000",
+          "code": "000000",
+          "scene": "LOGIN"
+        }
+      },
+      "response": {
+        "status": 401,
+        "body": {
+          "code": "AUTH_OTP_INVALID",
+          "message": "验证码错误或已过期",
+          "trace_id": "trace-3001",
+          "details": {},
+          "retryable": false
+        }
+      }
+    },
+    {
+      "step": 4,
+      "name": "发送过于频繁（429）",
+      "request": {
+        "method": "POST",
+        "path": "/v1/auth/otp/send",
+        "headers": {
+          "Content-Type": "application/json",
+          "x-idempotency-key": "01J-login-send-002"
+        },
+        "body": {
+          "phone": "13800138000",
+          "scene": "LOGIN"
+        }
+      },
+      "response": {
+        "status": 429,
+        "headers": {
+          "Retry-After": "60"
+        },
+        "body": {
+          "code": "AUTH_OTP_SEND_TOO_FREQUENT",
+          "message": "验证码发送过于频繁，请稍后重试",
+          "trace_id": "trace-3002",
+          "details": { "retry_after_seconds": 60 },
+          "retryable": true
+        }
+      }
+    },
+    {
+      "step": 5,
+      "name": "刷新 Token",
+      "request": {
+        "method": "POST",
+        "path": "/v1/auth/refresh",
+        "headers": {
+          "Content-Type": "application/json",
+          "x-idempotency-key": "01J-login-refresh-001"
+        },
+        "body": {
+          "refresh_token": "r-abc123def456"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "access_token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImstMSJ9.eyJzdWIiOiJ1LTIwMDEiLCJ0ZW5hbnRfaWQiOiJ0LTEwMDEiLCJyb2xlcyI6WyJwYXNzZW5nZXIiXSwiYXV0aF9sZXZlbCI6Ik9UUCIsInNlc3Npb25faWQiOiJzZXNzaW9uLTAwMSIsImlhdCI6MTc3ODQ1NjYwMCwiZXhwIjoxNzc4NDcwMjAwfQ.signature-placeholder-2",
+          "token_type": "Bearer",
+          "expires_in": 3600,
+          "refresh_token": "r-xyz789ghi012",
+          "security_context": {
+            "user_id": "u-2001",
+            "tenant_id": "t-1001",
+            "roles": ["passenger"],
+            "auth_level": "OTP",
+            "session_id": "session-001"
+          }
+        }
+      }
+    },
+    {
+      "step": 6,
+      "name": "403 不泄露资源存在性（乘客查他人订单）",
+      "request": {
+        "method": "GET",
+        "path": "/v1/orders/OD20260711002",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOi..."
+        }
+      },
+      "response": {
+        "status": 403,
+        "body": {
+          "code": "FORBIDDEN",
+          "message": "无权访问该资源",
+          "trace_id": "trace-3003",
+          "details": {},
+          "retryable": false
+        },
+        "note": "统一返回 FORBIDDEN，不区分'无权'与'不存在'，避免枚举攻击"
+      }
+    }
+  ]
+}

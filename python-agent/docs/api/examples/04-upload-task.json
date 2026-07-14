@@ -1,0 +1,248 @@
+{
+  "scenario": "100MB 文档分片上传与入库任务",
+  "description": "B00 验收场景 4：覆盖创建上传任务 → 分片上传凭证 → 文档状态时间线。校验 100MB 上限、状态机 8 态、OCR 低置信度 PARTIAL。",
+  "steps": [
+    {
+      "step": 1,
+      "name": "创建知识库（如不存在）",
+      "request": {
+        "method": "POST",
+        "path": "/v1/knowledge-bases",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOi...editor",
+          "Content-Type": "application/json",
+          "x-idempotency-key": "01J-kb-create-001"
+        },
+        "body": {
+          "name": "交通票务政策",
+          "code": "traffic_policy",
+          "classification": "INTERNAL",
+          "default_locale": "zh-CN"
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "kb_id": "kb-100",
+          "tenant_id": "t-1001",
+          "name": "交通票务政策",
+          "code": "traffic_policy",
+          "classification": "INTERNAL",
+          "default_locale": "zh-CN",
+          "status": "ACTIVE",
+          "created_at": "2026-07-12T10:00:00+08:00"
+        }
+      }
+    },
+    {
+      "step": 2,
+      "name": "创建上传任务（返回分片上传凭证）",
+      "request": {
+        "method": "POST",
+        "path": "/v1/knowledge-bases/kb-100/documents",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOi...editor",
+          "Content-Type": "application/json",
+          "x-idempotency-key": "01J-upload-create-001"
+        },
+        "body": {
+          "filename": "2026交通票务退款政策.pdf",
+          "size_bytes": 52428800,
+          "mime_type": "application/pdf",
+          "classification": "INTERNAL",
+          "expected_hash": "sha256:abc123def456789abc123def456789abc123def456789abc123def456789abcd"
+        }
+      },
+      "response": {
+        "status": 202,
+        "body": {
+          "document_id": "doc-1",
+          "upload_url": "https://minio.example.com/agent-bucket/docs/doc-1?uploadId=multipart-xyz&presigned=...",
+          "upload_method": "MULTIPART",
+          "max_size_bytes": 104857600,
+          "chunk_size_bytes": 5242880,
+          "status": "UPLOADED",
+          "expires_at": "2026-07-12T11:00:00+08:00"
+        }
+      }
+    },
+    {
+      "step": 3,
+      "name": "文件超过 100MB 上限（413）",
+      "request": {
+        "method": "POST",
+        "path": "/v1/knowledge-bases/kb-100/documents",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOi...editor",
+          "Content-Type": "application/json",
+          "x-idempotency-key": "01J-upload-create-002"
+        },
+        "body": {
+          "filename": "huge.pdf",
+          "size_bytes": 157286400,
+          "mime_type": "application/pdf",
+          "classification": "INTERNAL",
+          "expected_hash": "sha256:..."
+        }
+      },
+      "response": {
+        "status": 413,
+        "body": {
+          "code": "RAG_FILE_TOO_LARGE",
+          "message": "文件超过 100MB 上限",
+          "trace_id": "trace-3001",
+          "details": { "max_size_bytes": 104857600, "actual_size_bytes": 157286400 },
+          "retryable": false
+        }
+      }
+    },
+    {
+      "step": 4,
+      "name": "查询文档入库状态时间线（8 态状态机）",
+      "request": {
+        "method": "GET",
+        "path": "/v1/documents/doc-1/jobs",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOi...editor"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": [
+            {
+              "job_id": "job-1",
+              "document_id": "doc-1",
+              "stage": "UPLOADED",
+              "status": "SUCCEEDED",
+              "started_at": "2026-07-12T10:00:00+08:00",
+              "finished_at": "2026-07-12T10:00:05+08:00",
+              "error_message": null,
+              "ocr_confidence": null
+            },
+            {
+              "job_id": "job-2",
+              "document_id": "doc-1",
+              "stage": "VALIDATING",
+              "status": "SUCCEEDED",
+              "started_at": "2026-07-12T10:00:05+08:00",
+              "finished_at": "2026-07-12T10:00:10+08:00",
+              "error_message": null,
+              "ocr_confidence": null
+            },
+            {
+              "job_id": "job-3",
+              "document_id": "doc-1",
+              "stage": "PARSING",
+              "status": "SUCCEEDED",
+              "started_at": "2026-07-12T10:00:10+08:00",
+              "finished_at": "2026-07-12T10:01:30+08:00",
+              "error_message": null,
+              "ocr_confidence": 0.96
+            },
+            {
+              "job_id": "job-4",
+              "document_id": "doc-1",
+              "stage": "CHUNKING",
+              "status": "SUCCEEDED",
+              "started_at": "2026-07-12T10:01:30+08:00",
+              "finished_at": "2026-07-12T10:02:00+08:00",
+              "error_message": null,
+              "ocr_confidence": null
+            },
+            {
+              "job_id": "job-5",
+              "document_id": "doc-1",
+              "stage": "EMBEDDING",
+              "status": "SUCCEEDED",
+              "started_at": "2026-07-12T10:02:00+08:00",
+              "finished_at": "2026-07-12T10:03:30+08:00",
+              "error_message": null,
+              "ocr_confidence": null
+            },
+            {
+              "job_id": "job-6",
+              "document_id": "doc-1",
+              "stage": "INDEXING",
+              "status": "SUCCEEDED",
+              "started_at": "2026-07-12T10:03:30+08:00",
+              "finished_at": "2026-07-12T10:04:00+08:00",
+              "error_message": null,
+              "ocr_confidence": null
+            },
+            {
+              "job_id": "job-7",
+              "document_id": "doc-1",
+              "stage": "VERIFYING",
+              "status": "SUCCEEDED",
+              "started_at": "2026-07-12T10:04:00+08:00",
+              "finished_at": "2026-07-12T10:04:10+08:00",
+              "error_message": null,
+              "ocr_confidence": null
+            },
+            {
+              "job_id": "job-8",
+              "document_id": "doc-1",
+              "stage": "ACTIVE",
+              "status": "SUCCEEDED",
+              "started_at": "2026-07-12T10:04:10+08:00",
+              "finished_at": "2026-07-12T10:04:11+08:00",
+              "error_message": null,
+              "ocr_confidence": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "step": 5,
+      "name": "OCR 低置信度进入 PARTIAL（不自动发布）",
+      "request": {
+        "method": "GET",
+        "path": "/v1/documents/doc-2/jobs",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOi...editor"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": [
+            {
+              "job_id": "job-9",
+              "document_id": "doc-2",
+              "stage": "PARSING",
+              "status": "FAILED",
+              "started_at": "2026-07-12T10:00:10+08:00",
+              "finished_at": "2026-07-12T10:01:30+08:00",
+              "error_message": "OCR confidence 0.42 below threshold 0.70",
+              "ocr_confidence": 0.42
+            }
+          ]
+        },
+        "note": "OCR 置信度低于阈值，文档进入 PARTIAL 状态，不自动发布到检索索引"
+      }
+    },
+    {
+      "step": 6,
+      "name": "文档状态机 8 态枚举覆盖",
+      "document_status_state_machine": {
+        "happy_path": "UPLOADED -> VALIDATING -> PARSING -> CHUNKING -> EMBEDDING -> INDEXING -> VERIFYING -> ACTIVE",
+        "failure_branches": "任一步可进入 FAILED / PARTIAL / QUARANTINED",
+        "all_values": [
+          "UPLOADED",
+          "VALIDATING",
+          "PARSING",
+          "CHUNKING",
+          "EMBEDDING",
+          "INDEXING",
+          "VERIFYING",
+          "ACTIVE",
+          "FAILED",
+          "PARTIAL",
+          "QUARANTINED"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,933 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ReAct Agent 可视化教学台（第六阶段完整版）</title>
+<style>
+/*
+  ================================================================
+  ReAct Agent 可视化教学台（第六阶段步骤 1+2+3 完整版）
+  ================================================================
+  覆盖能力：
+    步骤 1：基础 ReAct 循环（Thought/Action/Observation 卡片）
+    步骤 2：状态机流转 + 动作型工具拦截/恢复 + messages 压缩视图
+    步骤 3：知识库调用（queryKnowledge）+ 多工具编排可视化
+
+  对接的后端接口：
+    POST /api/agent/chat              发起 Agent 任务
+    POST /api/pending-actions/{id}/confirm   确认动作型工具
+    POST /api/pending-actions/{id}/cancel    取消
+    GET  /api/agent/runs/{id}        查询 run 状态（轮询）
+    POST /api/agent/runs/{id}/resume 手动恢复
+  ================================================================
+*/
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+body {
+  font-family: -apple-system, "Microsoft YaHei", sans-serif;
+  background: #f5f5f5;
+  color: #333;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* ========== 顶部标题栏 + 状态机指示器 ========== */
+.header {
+  background: #1a1a2e;
+  color: #fff;
+  padding: 10px 20px;
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+.header h1 { font-size: 16px; font-weight: 600; white-space: nowrap; }
+.header .tag {
+  font-size: 11px;
+  background: #e94560;
+  padding: 2px 8px;
+  border-radius: 10px;
+}
+
+/* 状态机指示器（5 个节点） */
+.state-machine {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font-size: 12px;
+}
+.state-node {
+  padding: 4px 10px;
+  border-radius: 12px;
+  background: rgba(255,255,255,0.1);
+  color: #aaa;
+  border: 1px solid transparent;
+  transition: all 0.3s;
+}
+.state-node.active {
+  background: #e94560;
+  color: #fff;
+  border-color: #fff;
+  box-shadow: 0 0 8px rgba(233,69,96,0.6);
+}
+.state-arrow { color: #555; font-size: 10px; }
+
+/* ========== 主体三栏 ========== */
+.main { flex: 1; display: flex; overflow: hidden; }
+
+/* ========== 左栏：任务区 ========== */
+.task-panel {
+  width: 280px;
+  flex-shrink: 0;
+  background: #fff;
+  border-right: 1px solid #ddd;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  overflow-y: auto;
+}
+.task-panel h3 {
+  font-size: 13px;
+  color: #666;
+  margin-bottom: 8px;
+  border-bottom: 1px solid #eee;
+  padding-bottom: 4px;
+}
+
+.preset-list { display: flex; flex-direction: column; gap: 6px; }
+.preset-btn {
+  text-align: left;
+  padding: 8px 10px;
+  border: 1px solid #ddd;
+  background: #fafafa;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1.4;
+  transition: all 0.15s;
+}
+.preset-btn:hover { border-color: #0f3460; background: #f0f4ff; }
+.preset-btn .preset-tag {
+  display: inline-block;
+  font-size: 10px;
+  color: #fff;
+  background: #0f3460;
+  padding: 1px 6px;
+  border-radius: 8px;
+  margin-right: 4px;
+}
+
+.task-input {
+  width: 100%;
+  min-height: 80px;
+  padding: 8px;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  font-size: 13px;
+  font-family: inherit;
+  resize: vertical;
+}
+.task-input:focus { outline: none; border-color: #0f3460; }
+
+.send-btn {
+  width: 100%;
+  padding: 10px;
+  background: #0f3460;
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+  transition: background 0.15s;
+}
+.send-btn:hover { background: #1a4a80; }
+.send-btn:disabled { background: #999; cursor: not-allowed; }
+
+.session-info {
+  font-size: 11px;
+  color: #888;
+  background: #f5f5f5;
+  padding: 8px;
+  border-radius: 4px;
+  word-break: break-all;
+}
+.session-info code { color: #0f3460; font-family: Consolas, monospace; }
+
+/* ========== 中栏：ReAct 循环可视化 ========== */
+.react-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #fafafa;
+}
+.react-header {
+  padding: 10px 16px;
+  background: #fff;
+  border-bottom: 1px solid #ddd;
+  font-size: 13px;
+  color: #666;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.react-header .legend { display: flex; gap: 10px; font-size: 11px; flex-wrap: wrap; }
+.legend-item { display: flex; align-items: center; gap: 4px; }
+.legend-dot { width: 10px; height: 10px; border-radius: 50%; }
+
+.steps-container {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.step-card {
+  background: #fff;
+  border-radius: 8px;
+  padding: 12px;
+  border-left: 4px solid #ccc;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+  animation: slideIn 0.3s ease;
+}
+@keyframes slideIn {
+  from { opacity: 0; transform: translateY(-10px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* actionType 颜色编码 */
+.step-card.tool     { border-left-color: #1890ff; }
+.step-card.final    { border-left-color: #52c41a; }
+.step-card.error    { border-left-color: #ff4d4f; }
+.step-card.blocked  { border-left-color: #faad14; background: #fffbe6; }
+.step-card.truncated{ border-left-color: #999; background: #f5f5f5; }
+
+.step-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+  font-size: 12px;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.step-index { font-weight: 600; color: #333; }
+.step-type-badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  color: #fff;
+}
+.step-type-badge.tool     { background: #1890ff; }
+.step-type-badge.final    { background: #52c41a; }
+.step-type-badge.error    { background: #ff4d4f; }
+.step-type-badge.blocked  { background: #faad14; }
+.step-type-badge.truncated{ background: #999; }
+
+.step-duration { color: #999; font-size: 11px; }
+.step-tool-name {
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  color: #0f3460;
+  background: #f0f4ff;
+  padding: 1px 6px;
+  border-radius: 3px;
+}
+
+.step-section { margin-top: 6px; font-size: 13px; line-height: 1.6; }
+.step-section-label {
+  font-size: 11px;
+  color: #888;
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+.step-section pre {
+  background: #f5f5f5;
+  padding: 6px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-family: Consolas, monospace;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 200px;
+  overflow-y: auto;
+}
+.step-section pre.json { color: #0f3460; }
+/* 知识库调用结果特殊高亮 */
+.step-section .knowledge-result {
+  background: #f6ffed;
+  border: 1px solid #b7eb8f;
+  padding: 8px;
+}
+
+.empty-state {
+  text-align: center;
+  color: #999;
+  padding: 60px 20px;
+  font-size: 14px;
+}
+.empty-state .icon { font-size: 40px; margin-bottom: 12px; }
+
+/* ========== 确认卡片 ========== */
+.confirm-card {
+  background: #fffbe6;
+  border: 2px solid #faad14;
+  border-radius: 8px;
+  padding: 16px;
+  margin: 12px 0;
+}
+.confirm-card .title {
+  font-weight: 600;
+  color: #d48806;
+  margin-bottom: 8px;
+}
+.confirm-card .actions { display: flex; gap: 8px; margin-top: 12px; }
+.confirm-card button {
+  padding: 6px 16px;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.confirm-card .btn-confirm { background: #faad14; color: #fff; }
+.confirm-card .btn-confirm:hover { background: #d48806; }
+.confirm-card .btn-confirm:disabled { background: #ccc; cursor: not-allowed; }
+.confirm-card .btn-cancel {
+  background: #fff;
+  color: #666;
+  border: 1px solid #ddd;
+}
+
+/* ========== 右栏：messages 累积视图 ========== */
+.messages-panel {
+  width: 360px;
+  flex-shrink: 0;
+  background: #fff;
+  border-left: 1px solid #ddd;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.messages-header {
+  padding: 10px 16px;
+  background: #f5f5f5;
+  border-bottom: 1px solid #ddd;
+  font-size: 13px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.messages-count { font-size: 11px; color: #888; }
+.messages-list { flex: 1; overflow-y: auto; padding: 8px; }
+.msg-item {
+  margin-bottom: 6px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  border-left: 3px solid #ccc;
+  background: #fafafa;
+}
+.msg-item.system    { border-left-color: #722ed1; background: #f9f0ff; }
+.msg-item.user      { border-left-color: #1890ff; background: #e6f7ff; }
+.msg-item.assistant { border-left-color: #52c41a; background: #f6ffed; }
+.msg-item.tool      { border-left-color: #faad14; background: #fffbe6; }
+.msg-item.compressed{ opacity: 0.4; text-decoration: line-through; }
+
+.msg-role {
+  font-weight: 600;
+  font-size: 11px;
+  text-transform: uppercase;
+  color: #666;
+}
+.msg-content {
+  margin-top: 4px;
+  color: #333;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 120px;
+  overflow-y: auto;
+  font-family: Consolas, monospace;
+  font-size: 11px;
+}
+
+/* ========== toast ========== */
+.toast {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #333;
+  color: #fff;
+  padding: 8px 16px;
+  border-radius: 4px;
+  font-size: 13px;
+  z-index: 1000;
+  opacity: 0;
+  transition: opacity 0.3s;
+}
+.toast.show { opacity: 1; }
+.toast.error { background: #ff4d4f; }
+.toast.success { background: #52c41a; }
+
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-thumb { background: #ccc; border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: #aaa; }
+</style>
+</head>
+<body>
+
+<!-- ========== 顶部栏 ========== -->
+<div class="header">
+  <h1>ReAct Agent 可视化教学台</h1>
+  <span class="tag">第六阶段 完整版</span>
+  <div class="state-machine" id="stateMachine">
+    <span class="state-node" data-state="RUNNING">RUNNING</span>
+    <span class="state-arrow">→</span>
+    <span class="state-node" data-state="BLOCKED_ON_CONFIRM">BLOCKED</span>
+    <span class="state-arrow">→</span>
+    <span class="state-node" data-state="DONE">DONE</span>
+    <span class="state-node" data-state="TRUNCATED">TRUNCATED</span>
+    <span class="state-node" data-state="FAILED">FAILED</span>
+  </div>
+</div>
+
+<!-- ========== 主体三栏 ========== -->
+<div class="main">
+
+  <!-- 左栏：任务区 -->
+  <div class="task-panel">
+    <div>
+      <h3>预设用例（一键填充）</h3>
+      <div class="preset-list">
+        <button class="preset-btn" data-message="查一下用户 1 的资料">
+          <span class="preset-tag">A</span>单步查询：查用户 1
+        </button>
+        <button class="preset-btn" data-message="用一句话解释什么是 RAG">
+          <span class="preset-tag">B</span>不该调工具：解释 RAG
+        </button>
+        <button class="preset-btn" data-message="给用户 1 发送通知，内容是：您的会员已到期">
+          <span class="preset-tag">C</span>动作型工具：发通知（拦截+恢复）
+        </button>
+        <button class="preset-btn" data-message="查一下用户 1 的资料，然后给他发会员到期通知">
+          <span class="preset-tag">D</span>多步+拦截：查用户+发通知
+        </button>
+        <button class="preset-btn" data-message="公司年假有几天？">
+          <span class="preset-tag">E</span>★步骤3 知识库：查年假政策
+        </button>
+        <button class="preset-btn" data-message="查一下用户 1 的资料，然后告诉我他可以请几天年假">
+          <span class="preset-tag">F</span>★步骤3 多工具编排：用户+知识库
+        </button>
+      </div>
+    </div>
+
+    <div>
+      <h3>任务输入</h3>
+      <textarea class="task-input" id="taskInput" placeholder="输入 Agent 任务..."></textarea>
+    </div>
+
+    <button class="send-btn" id="sendBtn">发送给 Agent</button>
+
+    <div>
+      <h3>当前会话</h3>
+      <div class="session-info" id="sessionInfo">
+        尚未开始会话<br>
+        <span style="color:#aaa;font-size:10px">发送第一条消息后自动创建</span>
+      </div>
+    </div>
+
+    <div>
+      <h3>当前 Agent Run（步骤 2）</h3>
+      <div class="session-info" id="runInfo">
+        尚未发起 Agent 任务<br>
+        <span style="color:#aaa;font-size:10px">发起后显示 run_id 和状态</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 中栏：ReAct 循环可视化 -->
+  <div class="react-panel">
+    <div class="react-header">
+      <span>ReAct 循环（Thought → Action → Observation）</span>
+      <div class="legend">
+        <div class="legend-item"><div class="legend-dot" style="background:#1890ff"></div>TOOL</div>
+        <div class="legend-item"><div class="legend-dot" style="background:#52c41a"></div>FINAL</div>
+        <div class="legend-item"><div class="legend-dot" style="background:#ff4d4f"></div>ERROR</div>
+        <div class="legend-item"><div class="legend-dot" style="background:#faad14"></div>BLOCKED</div>
+        <div class="legend-item"><div class="legend-dot" style="background:#999"></div>TRUNCATED</div>
+      </div>
+    </div>
+    <div class="steps-container" id="stepsContainer">
+      <div class="empty-state">
+        <div class="icon">🤖</div>
+        <div>从左栏选个预设用例，或自己输入任务</div>
+        <div style="font-size:11px;color:#aaa;margin-top:8px">
+          ★ E/F 用例会调用知识库（步骤 3）<br>
+          ★ C/D 用例会触发拦截+恢复（步骤 2）
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 右栏：messages 累积视图 -->
+  <div class="messages-panel">
+    <div class="messages-header">
+      <span>messages 累积视图（滑动窗口压缩可视化）</span>
+      <span class="messages-count" id="messagesCount">0 条</span>
+    </div>
+    <div class="messages-list" id="messagesList">
+      <div style="padding:20px;text-align:center;color:#aaa;font-size:12px">
+        Agent 开始执行后会显示
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+/*
+  ================================================================
+  JavaScript 逻辑
+  ================================================================
+  全局状态：
+    currentConversationId  当前会话 ID
+    currentPendingActionId 当前待确认动作 ID
+    currentRunId           当前 agent_run ID
+    allSteps               累积的所有 step（含恢复后的）
+    isResuming             是否处于恢复流程中（避免重复渲染）
+*/
+
+let currentConversationId = null;
+let currentPendingActionId = null;
+let currentRunId = null;
+let allSteps = [];
+
+const taskInput = document.getElementById('taskInput');
+const sendBtn = document.getElementById('sendBtn');
+const stepsContainer = document.getElementById('stepsContainer');
+const messagesList = document.getElementById('messagesList');
+const messagesCount = document.getElementById('messagesCount');
+const sessionInfo = document.getElementById('sessionInfo');
+const runInfo = document.getElementById('runInfo');
+const toast = document.getElementById('toast');
+
+// ========== 工具函数 ==========
+
+function showToast(message, type = '') {
+  toast.textContent = message;
+  toast.className = 'toast show ' + type;
+  setTimeout(() => { toast.className = 'toast'; }, 2500);
+}
+
+function updateStateMachine(state) {
+  document.querySelectorAll('.state-node').forEach(node => {
+    node.classList.toggle('active', node.dataset.state === state);
+  });
+}
+
+function actionTypeToClass(actionType) {
+  switch (actionType) {
+    case 'TOOL':                return 'tool';
+    case 'FINAL':               return 'final';
+    case 'ERROR':               return 'error';
+    case 'ACTION_TOOL_BLOCKED': return 'blocked';
+    case 'TRUNCATED':           return 'truncated';
+    default:                    return '';
+  }
+}
+
+function actionTypeToLabel(actionType) {
+  switch (actionType) {
+    case 'TOOL':                return '调工具';
+    case 'FINAL':               return '最终回答';
+    case 'ERROR':               return '工具失败';
+    case 'ACTION_TOOL_BLOCKED': return '动作型工具被拦';
+    case 'TRUNCATED':           return '被截断';
+    default:                    return actionType;
+  }
+}
+
+function prettyJson(obj) {
+  if (obj === null || obj === undefined) return '';
+  try {
+    return typeof obj === 'string'
+      ? JSON.stringify(JSON.parse(obj), null, 2)
+      : JSON.stringify(obj, null, 2);
+  } catch (e) {
+    return String(obj);
+  }
+}
+
+function escapeHtml(str) {
+  if (str === null || str === undefined) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+// ========== 渲染函数 ==========
+
+function renderSteps(steps, requiresConfirmation, pendingActionId) {
+  stepsContainer.innerHTML = '';
+
+  if (!steps || steps.length === 0) {
+    stepsContainer.innerHTML = '<div class="empty-state"><div class="icon">⚠️</div>响应里没有 steps</div>';
+    return;
+  }
+
+  steps.forEach(step => {
+    const card = document.createElement('div');
+    card.className = 'step-card ' + actionTypeToClass(step.actionType);
+
+    // 工具名徽章（如果有）
+    const toolBadge = step.toolName
+      ? `<span class="step-tool-name">${escapeHtml(step.toolName)}</span>`
+      : '';
+
+    const header = `
+      <div class="step-header">
+        <span class="step-index">Iteration ${step.stepIndex}</span>
+        ${toolBadge}
+        <span class="step-type-badge ${actionTypeToClass(step.actionType)}">${actionTypeToLabel(step.actionType)}</span>
+        <span class="step-duration">${step.durationMs || 0} ms</span>
+      </div>
+    `;
+
+    let body = '';
+    if (step.thought) {
+      body += `
+        <div class="step-section">
+          <div class="step-section-label">💭 Thought（模型思考）</div>
+          <div>${escapeHtml(step.thought)}</div>
+        </div>
+      `;
+    }
+    if (step.toolName) {
+      body += `
+        <div class="step-section">
+          <div class="step-section-label">🎯 Action 参数</div>
+          <pre class="json">${escapeHtml(prettyJson(step.arguments))}</pre>
+        </div>
+      `;
+    }
+    if (step.observation !== null && step.observation !== undefined) {
+      const obsLabel =
+        step.actionType === 'FINAL' ? '📝 最终回答' :
+        step.actionType === 'ERROR' ? '❌ 错误 Observation' :
+        '👀 Observation（工具返回）';
+
+      // 知识库调用结果特殊高亮（步骤 3）
+      const isKnowledge = step.toolName === 'queryKnowledge';
+      const obsClass = isKnowledge ? 'knowledge-result' : '';
+
+      body += `
+        <div class="step-section">
+          <div class="step-section-label">${obsLabel}${isKnowledge ? ' 📚' : ''}</div>
+          <pre class="${obsClass}">${escapeHtml(prettyJson(step.observation))}</pre>
+        </div>
+      `;
+    }
+
+    card.innerHTML = header + body;
+    stepsContainer.appendChild(card);
+  });
+
+  // 动作型工具拦截 → 追加确认卡片
+  if (requiresConfirmation && pendingActionId) {
+    const confirmCard = document.createElement('div');
+    confirmCard.className = 'confirm-card';
+    confirmCard.innerHTML = `
+      <div class="title">⏸️ 动作型工具被拦截，等待你确认</div>
+      <div style="font-size:12px;color:#666;margin-bottom:8px">
+        pending_action_id = <code>${pendingActionId}</code><br>
+        点击"确认执行"会调用 <code>POST /api/pending-actions/${pendingActionId}/confirm</code><br>
+        <span style="color:#52c41a">★ 步骤 2：确认后会自动恢复 Agent 循环，继续后续步骤</span>
+      </div>
+      <div class="actions">
+        <button class="btn-confirm" onclick="confirmAction(${pendingActionId})">✓ 确认执行</button>
+        <button class="btn-cancel" onclick="cancelAction(${pendingActionId})">✗ 取消</button>
+      </div>
+    `;
+    stepsContainer.appendChild(confirmCard);
+  }
+
+  stepsContainer.scrollTop = stepsContainer.scrollHeight;
+}
+
+function renderMessages(response) {
+  // 步骤 2 后端返回里没有 messages 字段，用 steps 还原示意
+  // 真实 messages 在 agent_run.messages_snapshot 里（需要单独接口拉，这里用还原简化）
+  const reconstructed = reconstructMessagesFromSteps(response.steps, response.answer);
+  drawMessagesList(reconstructed);
+}
+
+function reconstructMessagesFromSteps(steps, finalAnswer) {
+  const messages = [];
+  messages.push({ role: 'system', content: '(System Prompt：ReAct 规则 + 工具指南)', compressed: false });
+  messages.push({ role: 'user', content: taskInput.value || '(用户任务)', compressed: false });
+
+  if (steps) {
+    steps.forEach(step => {
+      if (step.toolName) {
+        messages.push({
+          role: 'assistant',
+          content: `tool_calls: ${step.toolName}(${prettyJson(step.arguments)})`,
+          compressed: false
+        });
+        messages.push({
+          role: 'tool',
+          content: step.observation,
+          compressed: false
+        });
+      }
+    });
+  }
+
+  if (finalAnswer) {
+    messages.push({ role: 'assistant', content: finalAnswer, compressed: false });
+  }
+
+  return messages;
+}
+
+function drawMessagesList(messages) {
+  messagesList.innerHTML = '';
+  messagesCount.textContent = `${messages.length} 条`;
+
+  messages.forEach((msg, idx) => {
+    const item = document.createElement('div');
+    item.className = 'msg-item ' + (msg.role || '') + (msg.compressed ? ' compressed' : '');
+
+    const content = typeof msg.content === 'string' ? msg.content : prettyJson(msg.content);
+    item.innerHTML = `
+      <div class="msg-role">[${idx}] ${msg.role || '?'}</div>
+      <div class="msg-content">${escapeHtml(content || '(空)')}</div>
+    `;
+    messagesList.appendChild(item);
+  });
+
+  messagesList.scrollTop = messagesList.scrollHeight;
+}
+
+// ========== 核心交互 ==========
+
+async function sendTask() {
+  const message = taskInput.value.trim();
+  if (!message) {
+    showToast('请输入任务', 'error');
+    return;
+  }
+
+  sendBtn.disabled = true;
+  sendBtn.textContent = '思考中...';
+  updateStateMachine('RUNNING');
+  allSteps = [];
+
+  const requestBody = { message };
+  if (currentConversationId) {
+    requestBody.conversationId = currentConversationId;
+  }
+
+  try {
+    const resp = await fetch('/api/agent/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(requestBody)
+    });
+
+    if (!resp.ok) {
+      throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
+    }
+
+    const data = await resp.json();
+    handleAgentResponse(data);
+  } catch (err) {
+    showToast('调用失败：' + err.message, 'error');
+    updateStateMachine('FAILED');
+    console.error(err);
+  } finally {
+    sendBtn.disabled = false;
+    sendBtn.textContent = '发送给 Agent';
+  }
+}
+
+function handleAgentResponse(data) {
+  if (data.conversationId) {
+    currentConversationId = data.conversationId;
+    sessionInfo.innerHTML = `conversationId:<br><code>${data.conversationId}</code>`;
+  }
+
+  if (data.requiresConfirmation && data.pendingActionId) {
+    currentPendingActionId = data.pendingActionId;
+  }
+
+  allSteps = data.steps || [];
+  renderSteps(allSteps, data.requiresConfirmation, data.pendingActionId);
+  renderMessages(data);
+
+  if (data.requiresConfirmation) {
+    updateStateMachine('BLOCKED_ON_CONFIRM');
+    showToast('动作型工具被拦截，请在中栏确认', '');
+  } else if (data.truncated) {
+    updateStateMachine('TRUNCATED');
+    showToast('达到最大循环次数被截断', 'error');
+  } else if (data.finished) {
+    updateStateMachine('DONE');
+    showToast('Agent 正常完成', 'success');
+  } else {
+    updateStateMachine('FAILED');
+  }
+}
+
+async function confirmAction(pendingActionId) {
+  const btn = document.querySelector('.btn-confirm');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '执行中（工具+恢复循环）...';
+  }
+
+  try {
+    const resp = await fetch(`/api/pending-actions/${pendingActionId}/confirm`, { method: 'POST' });
+
+    if (!resp.ok) {
+      throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
+    }
+
+    const data = await resp.json();
+    showToast('工具已执行，状态：' + data.status, 'success');
+
+    // ★ 步骤 2：后端在 confirm 里会自动触发 resume，
+    //          但 resume 的最终回答没有直接返回到 confirm 响应里。
+    //          所以前端需要轮询 agent_run 状态，拿到恢复后的最新结果。
+    if (data.agentRunId) {
+      currentRunId = data.agentRunId;
+      runInfo.innerHTML = `agent_run_id:<br><code>${data.agentRunId}</code><br><span style="color:#faad14">恢复循环中...</span>`;
+      // 轮询 run 状态
+      setTimeout(() => pollRunStatus(data.agentRunId), 1500);
+    } else {
+      runInfo.innerHTML = `<span style="color:#888">本 pending_action 未关联 agent_run</span>`;
+      showToast('工具已执行，但本次未关联 Agent run', '');
+    }
+  } catch (err) {
+    showToast('确认失败：' + err.message, 'error');
+    console.error(err);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '✓ 确认执行';
+    }
+  }
+}
+
+async function cancelAction(pendingActionId) {
+  if (!confirm('确定取消执行？')) return;
+
+  try {
+    const resp = await fetch(`/api/pending-actions/${pendingActionId}/cancel`, { method: 'POST' });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+
+    const data = await resp.json();
+    showToast('已取消', '');
+    updateStateMachine('DONE');
+  } catch (err) {
+    showToast('取消失败：' + err.message, 'error');
+  }
+}
+
+/**
+ * 轮询 agent_run 状态。
+ * 步骤 2：confirm 触发的 resume 是同步执行的，
+ * 但前端拿到 confirm 响应时 resume 可能刚跑完，需要查最新状态。
+ */
+async function pollRunStatus(runId) {
+  try {
+    const resp = await fetch(`/api/agent/runs/${runId}`);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+
+    const data = await resp.json();
+    updateStateMachine(data.status);
+
+    if (data.status === 'DONE') {
+      runInfo.innerHTML = `agent_run_id:<br><code>${runId}</code><br><span style="color:#52c41a">✓ Agent 恢复后正常完成</span>`;
+      // 把恢复后的最终回答显示出来
+      if (data.finalAnswer) {
+        showToast('Agent 恢复完成：' + data.finalAnswer.substring(0, 50) + '...', 'success');
+        // 追加一个 FINAL 卡片到中栏（视觉上能看到恢复结果）
+        appendResumedFinalCard(data.finalAnswer);
+      }
+    } else if (data.status === 'BLOCKED_ON_CONFIRM') {
+      runInfo.innerHTML = `agent_run_id:<br><code>${runId}</code><br><span style="color:#faad14">⏸ 恢复后又被拦了（多步任务有多个动作型工具）</span>`;
+      showToast('恢复后又遇到动作型工具拦截', '');
+    } else if (data.status === 'TRUNCATED') {
+      runInfo.innerHTML = `agent_run_id:<br><code>${runId}</code><br><span style="color:#ff4d4f">恢复后达到最大循环次数</span>`;
+    } else if (data.status === 'RUNNING') {
+      // 还在跑，继续轮询
+      runInfo.innerHTML = `agent_run_id:<br><code>${runId}</code><br><span style="color:#1890ff">⏳ 恢复循环中...</span>`;
+      setTimeout(() => pollRunStatus(runId), 1500);
+    } else {
+      runInfo.innerHTML = `agent_run_id:<br><code>${runId}</code><br><span style="color:#ff4d4f">状态：${data.status}</span>`;
+    }
+  } catch (err) {
+    runInfo.innerHTML = `<span style="color:#888">轮询失败：${err.message}</span>`;
+  }
+}
+
+/** 给中栏追加一张 FINAL 卡片，显示恢复后的最终回答 */
+function appendResumedFinalCard(finalAnswer) {
+  const card = document.createElement('div');
+  card.className = 'step-card final';
+  card.innerHTML = `
+    <div class="step-header">
+      <span class="step-index">★ 恢复后</span>
+      <span class="step-type-badge final">最终回答</span>
+    </div>
+    <div class="step-section">
+      <div class="step-section-label">📝 Agent 恢复后给出的最终回答</div>
+      <pre>${escapeHtml(finalAnswer)}</pre>
+    </div>
+  `;
+  // 找到 confirm-card 并替换它
+  const confirmCard = document.querySelector('.confirm-card');
+  if (confirmCard) {
+    confirmCard.replaceWith(card);
+  } else {
+    stepsContainer.appendChild(card);
+  }
+  stepsContainer.scrollTop = stepsContainer.scrollHeight;
+}
+
+// ========== 事件绑定 ==========
+
+sendBtn.addEventListener('click', sendTask);
+
+taskInput.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+    sendTask();
+  }
+});
+
+document.querySelectorAll('.preset-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    taskInput.value = btn.dataset.message;
+    taskInput.focus();
+  });
+});
+
+updateStateMachine(null);
+</script>
+
+</body>
+</html>

@@ -1,0 +1,2496 @@
+# ============================================================================
+# Python 企业级 Agent 后端 — OpenAPI 3.1 契约（B00 阶段冻结）
+# ----------------------------------------------------------------------------
+# 本文件是前后端唯一字段来源。任何字段变更必须先改本文件，再改实现。
+# 硬约束（前端文档已钉死，逐字对齐）：
+#   - SSE 事件类型: queued / running / token / tool / interrupt / completed / failed
+#   - 幂等键头: Idempotency-Key（所有写接口必填，此处映射为 x-idempotency-key）
+#   - 待办动作状态: PENDING_APPROVAL / APPROVED / REJECTED / EXPIRED / EXECUTING / UNKNOWN / COMPLETED
+#   - 场景生命周期: DRAFT / REVIEWING / PUBLISHED / RETIRED
+#   - 数据范围 dataScope: SELF / DEPARTMENT / CITY / TENANT / PLATFORM
+#   - 数据分级: PUBLIC / INTERNAL / CONFIDENTIAL / RESTRICTED / GOV_INTERNAL
+#   - 401 自动重认证；403 显示无权原因但不泄露资源存在性
+#   - 时区 Asia/Shanghai；金额字符串十进制 + currency CNY；游标分页
+#   - Token 阈值: 1.4亿/1.7亿/2亿/2.2亿/2.4亿
+#   - 上传上限 100MB 分片可续传
+#   - 认证 Keycloak OIDC Authorization Code + PKCE
+# 业务领域：网约车购票/订单 + 交通政策 RAG + 政府相关数据（架构 §0.1 确认基线）
+# 端点来源：架构文档 §12 API 契约建议
+# ============================================================================
+openapi: 3.1.0
+
+info:
+  title: Enterprise Agent Platform API
+  version: 1.0.0
+  description: |
+    企业级 Agent 后端 API 契约。覆盖乘客端、客服工作台、管理后台和健康检查。
+
+    **版本协议**：所有 `/v1/*` 和 `/admin/v1/*` 接口携带 `Api-Version: 1`（通过路径前缀表达）。
+    所有 Kafka 事件携带 `schema_version` 字段（见 docs/events/event-envelope.md）。
+
+    **幂等协议**：所有写接口（POST/PATCH/DELETE）必须携带请求头
+    `Idempotency-Key`（此处标准化为 `x-idempotency-key`）。同一租户+主体+接口+Key
+    在有效期内（默认 24h）返回同一业务结果；Body Hash 不同返回 `409 IDEMPOTENCY_CONFLICT`。
+
+    **权限协议**：所有资源接口包含对象级权限语义，通过 `x-authz` 扩展标注
+    `required_permission` / `resource_type` / `data_scope`。403 响应统一返回
+    `FORBIDDEN`，不区分"无权"与"不存在"，避免泄露资源存在性。
+
+    **分页协议**：所有列表接口使用游标分页。请求参数 `page[size]`（默认 20，上限 100）
+    和 `page[cursor]`（ opaque 字符串）；响应返回 `next_cursor`（null 表示无更多数据）。
+
+    **金额协议**：金额字段为字符串十进制（2 位小数）+ `currency`（ISO 4217，默认 CNY）。
+  contact:
+    name: Agent Platform Team
+    url: https://example.com/support
+
+servers:
+  - url: https://api.dev.agent.example.com
+    description: Development
+  - url: https://api.staging.agent.example.com
+    description: Staging
+  - url: https://api.agent.example.com
+    description: Production
+
+# ============================================================================
+# 默认安全方案：除 /health/* 和 /version 外，所有接口需 Bearer JWT
+# ============================================================================
+security:
+  - bearerAuth: []
+
+tags:
+  - name: Auth
+    description: 身份认证（Keycloak OIDC + PKCE；乘客手机+短信；管理端密码+MFA）
+  - name: Thread
+    description: 会话 Thread（thread_id 是会话恢复指针）
+  - name: AgentRun
+    description: Agent Run 生命周期与 SSE 事件流
+  - name: Order
+    description: 网约车订单查询与动作草案
+  - name: PendingAction
+    description: 待办动作状态查询（按 action_id）
+  - name: Handoff
+    description: 转人工
+  - name: Conversation
+    description: 客服会话工作台
+  - name: Memory
+    description: 长期记忆查看/更正/删除
+  - name: KnowledgeBase
+    description: 知识库与文档上传
+  - name: Document
+    description: 文档详情、切片、入库任务
+  - name: AdminUser
+    description: 管理后台 — 用户/角色/部门
+  - name: AdminScene
+    description: 管理后台 — 业务场景编排
+  - name: AdminAgent
+    description: 管理后台 — Agent/Prompt/Tool 配置
+  - name: AdminKnowledgeBase
+    description: 管理后台 — 知识库与 ACL
+  - name: AdminApproval
+    description: 管理后台 — 审批中心
+  - name: AdminRagJob
+    description: 管理后台 — 文档解析与索引任务
+  - name: TokenUsage
+    description: 管理后台 — Token 预算与应急额度
+  - name: Audit
+    description: 管理后台 — 审计事件查询
+  - name: Health
+    description: 健康检查（无鉴权）
+
+# ============================================================================
+# 全局可复用参数
+# ============================================================================
+paths:
+  # --------------------------------------------------------------------------
+  # 健康检查（无鉴权）
+  # --------------------------------------------------------------------------
+  /health/live:
+    get:
+      tags: [Health]
+      summary: 存活探针
+      description: 进程是否存活，不检查依赖。用于 K8s livenessProbe。
+      security: []
+      operationId: healthLive
+      responses:
+        '200':
+          description: 存活
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HealthLive' }
+              example: { status: "alive", timestamp: "2026-07-12T10:00:00+08:00" }
+
+  /health/ready:
+    get:
+      tags: [Health]
+      summary: 就绪探针
+      description: 检查 MySQL/Redis/Kafka/Qdrant/MinIO 依赖是否可用。
+      security: []
+      operationId: healthReady
+      responses:
+        '200':
+          description: 就绪
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HealthReady' }
+              example:
+                status: "ready"
+                checks:
+                  mysql: "up"
+                  redis: "up"
+                  kafka: "up"
+                  qdrant: "up"
+                  minio: "up"
+                timestamp: "2026-07-12T10:00:00+08:00"
+        '503':
+          description: 未就绪
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HealthReady' }
+              example:
+                status: "not_ready"
+                checks:
+                  mysql: "up"
+                  redis: "down"
+                  kafka: "up"
+                  qdrant: "up"
+                  minio: "up"
+                timestamp: "2026-07-12T10:00:00+08:00"
+
+  /version:
+    get:
+      tags: [Health]
+      summary: 版本信息
+      security: []
+      operationId: getVersion
+      responses:
+        '200':
+          description: 版本
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Version' }
+              example:
+                service: "agent-platform"
+                version: "1.0.0"
+                git_commit: "0bb2a4b"
+                build_time: "2026-07-12T08:00:00Z"
+
+  # --------------------------------------------------------------------------
+  # 认证（Auth）
+  # --------------------------------------------------------------------------
+  /v1/auth/otp/send:
+    post:
+      tags: [Auth]
+      summary: 发送短信验证码（乘客端）
+      description: |
+        乘客手机号+短信验证码登录第一步。验证码只保存带 TTL 的安全摘要，
+        限制手机号/设备/IP 频率。不返回验证码本身。
+      security: []
+      operationId: sendOtp
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OtpSendRequest' }
+            example: { phone: "13800138000", scene: "LOGIN" }
+      responses:
+        '202':
+          description: 已发送（或号码不存在时仍返回 202 防枚举）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OtpSendResponse' }
+              example: { sent: true, retry_after_seconds: 60, scene: "LOGIN" }
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /v1/auth/otp/verify:
+    post:
+      tags: [Auth]
+      summary: 校验短信验证码并签发 JWT（乘客端）
+      description: |
+        校验通过后签发短有效期 Access Token + Refresh Token。
+        JWT claims 携带 sub/tenant_id/roles/auth_level/session_id，
+        禁止客户端覆盖 tenant_id/user_id。
+      security: []
+      operationId: verifyOtp
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OtpVerifyRequest' }
+            example: { phone: "13800138000", code: "123456", scene: "LOGIN" }
+      responses:
+        '200':
+          description: 登录成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenSet' }
+              example:
+                access_token: "eyJhbGciOi..."
+                token_type: "Bearer"
+                expires_in: 3600
+                refresh_token: "r-abc123"
+                security_context:
+                  user_id: "u-2001"
+                  tenant_id: "t-1001"
+                  roles: ["passenger"]
+                  auth_level: "OTP"
+                  session_id: "session-001"
+        '401':
+          description: 验证码错误或过期
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example:
+                code: "AUTH_OTP_INVALID"
+                message: "验证码错误或已过期"
+                trace_id: "trace-3001"
+                details: {}
+                retryable: false
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /v1/auth/refresh:
+    post:
+      tags: [Auth]
+      summary: 刷新 Access Token
+      description: Refresh Token 轮换与撤销。旧 Refresh Token 使用后失效。
+      security: []
+      operationId: refreshToken
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshRequest' }
+            example: { refresh_token: "r-abc123" }
+      responses:
+        '200':
+          description: 新令牌对
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenSet' }
+        '401':
+          description: Refresh Token 无效或已撤销
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example:
+                code: "AUTH_TOKEN_EXPIRED"
+                message: "Refresh token 无效或已撤销"
+                trace_id: "trace-3002"
+                details: {}
+                retryable: false
+
+  /v1/auth/logout:
+    post:
+      tags: [Auth]
+      summary: 登出并撤销会话
+      operationId: logout
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204':
+          description: 已登出
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # --------------------------------------------------------------------------
+  # 会话 Thread
+  # --------------------------------------------------------------------------
+  /v1/threads:
+    post:
+      tags: [Thread]
+      summary: 创建会话 Thread
+      description: thread_id 是会话恢复指针，run_id 是一次请求实例，两者不能混用。
+      operationId: createThread
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ThreadCreateRequest' }
+            example:
+              title: "改签咨询"
+              scene_code: "ride_ticket_after_sales"
+              client_context: { timezone: "Asia/Shanghai", locale: "zh-CN" }
+      responses:
+        '201':
+          description: 创建成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Thread' }
+              example:
+                thread_id: "thread-1001"
+                tenant_id: "t-1001"
+                user_id: "u-2001"
+                title: "改签咨询"
+                scene_code: "ride_ticket_after_sales"
+                status: "ACTIVE"
+                created_at: "2026-07-12T10:00:00+08:00"
+                updated_at: "2026-07-12T10:00:00+08:00"
+        '409':
+          $ref: '#/components/responses/IdempotencyConflict'
+    get:
+      tags: [Thread]
+      summary: 查询当前用户可见的会话列表
+      description: 对象级权限 — 仅返回当前主体有权访问的 Thread。
+      operationId: listThreads
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/PageCursor'
+      responses:
+        '200':
+          description: 会话列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ThreadList' }
+              example:
+                data:
+                  - thread_id: "thread-1001"
+                    title: "改签咨询"
+                    status: "ACTIVE"
+                    updated_at: "2026-07-12T10:00:00+08:00"
+                next_cursor: "eyJ0IjoidGhyZWFkLTEwMDIifQ=="
+
+  /v1/threads/{thread_id}:
+    get:
+      tags: [Thread]
+      summary: 查询单个会话
+      description: 对象级权限 — 无权访问返回 403 FORBIDDEN（不泄露存在性）。
+      operationId: getThread
+      parameters:
+        - $ref: '#/components/parameters/ThreadId'
+      responses:
+        '200':
+          description: 会话详情
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Thread' }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  # --------------------------------------------------------------------------
+  # Agent Run（核心）
+  # --------------------------------------------------------------------------
+  /v1/agent/runs:
+    post:
+      tags: [AgentRun]
+      summary: 创建 Agent Run
+      description: |
+        交互式模式入口。快速完成鉴权、限流、幂等和创建 Run，写 Outbox 后返回 202。
+        客户端通过 stream_url 订阅 SSE 事件流。
+
+        **幂等**：同一 Idempotency-Key 返回同一 run_id 和业务结果。
+        **顺序**：thread_id 作为 Kafka Key，同会话顺序处理；同 Thread 默认只允许一个写 Run，
+        并发返回 `409 RUN_THREAD_BUSY`。
+      operationId: createRun
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RunCreateRequest' }
+            example:
+              thread_id: "thread-1001"
+              query: "帮我查一下上个订单能不能退"
+              attachments: []
+              response_mode: "stream"
+              client_context: { timezone: "Asia/Shanghai", locale: "zh-CN" }
+      responses:
+        '202':
+          description: Run 已创建并排队
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RunCreateResponse' }
+              example:
+                run_id: "run-2001"
+                status: "QUEUED"
+                stream_url: "/v1/agent/runs/run-2001/events"
+                trace_id: "trace-3001"
+        '409':
+          description: 幂等冲突或同会话并发
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                idempotency_conflict:
+                  summary: Idempotency-Key Body Hash 不同
+                  value:
+                    code: "IDEMPOTENCY_CONFLICT"
+                    message: "请求体与已记录的幂等键不匹配"
+                    trace_id: "trace-3001"
+                    details: { existing_run_id: "run-2001" }
+                    retryable: false
+                thread_busy:
+                  summary: 同会话已有写 Run 在执行
+                  value:
+                    code: "RUN_THREAD_BUSY"
+                    message: "当前会话已有运行中的请求，请稍后重试"
+                    trace_id: "trace-3001"
+                    details: { active_run_id: "run-2000" }
+                    retryable: true
+
+  /v1/agent/runs/{run_id}:
+    get:
+      tags: [AgentRun]
+      summary: 查询 Run 状态与最终结果
+      description: |
+        对象级权限 — 仅 Run 所属主体或授权客服可查。
+        返回包含 scene/prompt/tool/policy/model 版本回溯信息。
+      operationId: getRun
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+      responses:
+        '200':
+          description: Run 详情
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Run' }
+              example:
+                run_id: "run-2001"
+                thread_id: "thread-1001"
+                tenant_id: "t-1001"
+                user_id: "u-2001"
+                status: "COMPLETED"
+                stop_reason: "FINAL_ANSWER"
+                final_answer: "您的订单 OD20260711001 可退，预计 1-3 个工作日到账。"
+                citations:
+                  - { document_id: "doc-1", version: 3, page: 3, section: "售后/退款", score: 0.92 }
+                usage:
+                  model: "glm-4.5"
+                  input_tokens: 1200
+                  output_tokens: 80
+                  estimated_cost: "0.0240"
+                  currency: "CNY"
+                versions:
+                  scene_version: 12
+                  prompt_version: 5
+                  policy_version: "agent-policy-2026-07-11.3"
+                  graph_version: 7
+                  model_route_version: 3
+                created_at: "2026-07-12T10:00:00+08:00"
+                finished_at: "2026-07-12T10:00:12+08:00"
+                trace_id: "trace-3001"
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /v1/agent/runs/{run_id}/events:
+    get:
+      tags: [AgentRun]
+      summary: 订阅 Run 的 SSE 事件流
+      description: |
+        返回 `text/event-stream`。事件类型固定为 7 类：
+        `queued` / `running` / `token` / `tool` / `interrupt` / `completed` / `failed`。
+
+        **恢复协议**：客户端断开重连时携带 `Last-Event-ID` 头，服务端从下一个 sequence
+        续传。token 事件携带单调递增的 `sequence`，恢复时丢弃 ≤ 已收 sequence 的 token，
+        禁止重复拼接。
+
+        详见 docs/api/sse-events.md。
+      operationId: streamRunEvents
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - name: Last-Event-ID
+          in: header
+          required: false
+          schema: { type: string }
+          description: '上次收到的最后事件 ID，格式 `{run_id}:{sequence}`，如 `run-2001:42`。'
+      responses:
+        '200':
+          description: SSE 事件流
+          content:
+            text/event-stream:
+              schema: { $ref: '#/components/schemas/SseStream' }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '410':
+          description: 事件流已过期，需重新创建 Run
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example:
+                code: "RUN_STREAM_EXPIRED"
+                message: "事件流已过期，请重新创建 Run"
+                trace_id: "trace-3001"
+                details: {}
+                retryable: false
+
+  /v1/agent/runs/{run_id}/cancel:
+    post:
+      tags: [AgentRun]
+      summary: 取消 Run
+      description: |
+        客户端取消后发布取消事件，Worker 在节点边界检查取消状态。
+        已发出的不可取消副作用进入对账/补偿流程。
+      operationId: cancelRun
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          description: 取消请求已受理
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RunCancelResponse' }
+              example: { run_id: "run-2001", status: "CANCELLING" }
+        '409':
+          description: Run 已结束无法取消
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example:
+                code: "RUN_ALREADY_FINISHED"
+                message: "Run 已结束，无法取消"
+                trace_id: "trace-3001"
+                details: { current_status: "COMPLETED" }
+                retryable: false
+
+  /v1/agent/runs/{run_id}/resume:
+    post:
+      tags: [AgentRun]
+      summary: 审批/补充输入后恢复 Run
+      description: |
+        高危动作经 `interrupt()` 暂停后，审批通过或补充输入后调用此接口恢复。
+        恢复时重新校验身份、权限、订单版本、金额和业务状态。
+      operationId: resumeRun
+      parameters:
+        - $ref: '#/components/parameters/RunId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RunResumeRequest' }
+            example:
+              action_id: "action-3001"
+              resume_type: "APPROVAL"
+              approval_decision: "APPROVED"
+              approver_context: { mfa_verified: true }
+      responses:
+        '202':
+          description: 恢复请求已受理
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RunResumeResponse' }
+              example:
+                run_id: "run-2001"
+                status: "RUNNING"
+                stream_url: "/v1/agent/runs/run-2001/events"
+        '409':
+          description: 审批已过期或订单版本变化
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example:
+                code: "TOOL_APPROVAL_EXPIRED"
+                message: "审批已过期，请重新发起"
+                trace_id: "trace-3001"
+                details: { action_id: "action-3001", expired_at: "2026-07-12T11:00:00+08:00" }
+                retryable: false
+
+  # --------------------------------------------------------------------------
+  # 订单与动作（网约车领域）
+  # --------------------------------------------------------------------------
+  /v1/orders:
+    get:
+      tags: [Order]
+      summary: 查询当前用户可见的订单
+      description: |
+        对象级权限 — 乘客只能查本人订单；客服只能查所属公司/城市范围内订单（脱敏）。
+        403 不泄露资源存在性。
+      operationId: listOrders
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/PageCursor'
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/OrderStatus' }
+      responses:
+        '200':
+          description: 订单列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderList' }
+              example:
+                data:
+                  - order_id: "OD20260711001"
+                    order_status: "COMPLETED"
+                    route: "北京站 → 首都机场T3"
+                    depart_at: "2026-07-11T14:30:00+08:00"
+                    amount: "86.50"
+                    currency: "CNY"
+                next_cursor: null
+
+  /v1/orders/{order_id}:
+    get:
+      tags: [Order]
+      summary: 查询订单详情
+      description: |
+        对象级权限 — 客服查看脱敏乘客信息；完整隐私需二次授权+审计。
+        403 统一返回 FORBIDDEN 不区分无权/不存在。
+      operationId: getOrder
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: 订单详情
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+              example:
+                order_id: "OD20260711001"
+                tenant_id: "t-1001"
+                passenger_id: "u-9001"
+                passenger_name_masked: "张*"
+                passenger_phone_masked: "138****8000"
+                order_status: "COMPLETED"
+                ticket_type: "RIDE_TICKET"
+                route: "北京站 → 首都机场T3"
+                depart_at: "2026-07-11T14:30:00+08:00"
+                amount: "86.50"
+                currency: "CNY"
+                refundable: true
+                refund_deadline: "2026-07-11T14:00:00+08:00"
+                version: 3
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /v1/orders/{order_id}/actions:
+    post:
+      tags: [Order]
+      summary: 发起订单动作草案（改签/退款/取消）
+      description: |
+        模型只能提出动作草案。高风险动作（退款/改签）先创建 `pending_action`，
+        通过 LangGraph `interrupt()` 等待审批。返回 action_id 供状态查询。
+      operationId: createOrderAction
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrderActionRequest' }
+            example:
+              action_type: "TICKET_REFUND"
+              reason: "行程变更"
+              requested_amount: "86.50"
+      responses:
+        '202':
+          description: 动作已创建（可能需审批）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PendingAction' }
+              example:
+                action_id: "action-3001"
+                order_id: "OD20260711001"
+                action_type: "TICKET_REFUND"
+                status: "PENDING_APPROVAL"
+                risk_level: "HIGH"
+                requested_amount: "86.50"
+                currency: "CNY"
+                requires_approval: true
+                approval_reason: "MANAGER_APPROVAL_REQUIRED"
+                expires_at: "2026-07-12T11:00:00+08:00"
+                created_at: "2026-07-12T10:00:00+08:00"
+
+  # --------------------------------------------------------------------------
+  # 待办动作状态查询
+  # --------------------------------------------------------------------------
+  /v1/pending-actions/{action_id}:
+    get:
+      tags: [PendingAction]
+      summary: 按 action_id 查询动作状态
+      description: |
+        对齐前端 F05：`UNKNOWN` 状态禁止重复点击，通过 action_id 查询结果。
+        用于 Tool 超时未知场景——按幂等键查询状态，不盲目重试。
+      operationId: getPendingAction
+      parameters:
+        - $ref: '#/components/parameters/ActionId'
+      responses:
+        '200':
+          description: 动作状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PendingAction' }
+              example:
+                action_id: "action-3001"
+                order_id: "OD20260711001"
+                action_type: "TICKET_REFUND"
+                status: "EXECUTING"
+                risk_level: "HIGH"
+                requested_amount: "86.50"
+                currency: "CNY"
+                requires_approval: true
+                idempotency_key: "01J..."
+                created_at: "2026-07-12T10:00:00+08:00"
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  # --------------------------------------------------------------------------
+  # 转人工
+  # --------------------------------------------------------------------------
+  /v1/handoffs:
+    post:
+      tags: [Handoff]
+      summary: 创建人工转接任务
+      description: Handoff Agent 整理会话摘要并创建人工客服任务。
+      operationId: createHandoff
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HandoffRequest' }
+            example:
+              thread_id: "thread-1001"
+              reason: "用户要求人工服务"
+              summary: "用户咨询订单 OD20260711001 退款，已发起审批等待主管处理"
+      responses:
+        '202':
+          description: 转人工任务已创建
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Handoff' }
+              example:
+                handoff_id: "handoff-5001"
+                thread_id: "thread-1001"
+                conversation_id: "conv-6001"
+                status: "PENDING"
+                reason: "用户要求人工服务"
+                summary: "用户咨询订单 OD20260711001 退款，已发起审批等待主管处理"
+                assigned_queue_id: null
+                assigned_agent_id: null
+                created_at: "2026-07-12T10:05:00+08:00"
+
+  # --------------------------------------------------------------------------
+  # 客服会话工作台
+  # --------------------------------------------------------------------------
+  /v1/conversations:
+    get:
+      tags: [Conversation]
+      summary: 查询客服工作台会话队列
+      description: |
+        ABAC — 按租户/城市/部门/权限过滤。客服只能查看所属范围会话。
+      operationId: listConversations
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/PageCursor'
+        - name: status
+          in: query
+          schema: { type: string, enum: [OPEN, BOT_HANDLING, HUMAN_HANDLING, RESOLVED, CLOSED] }
+        - name: assigned_agent_id
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: 会话列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConversationList' }
+
+  /v1/conversations/{id}:
+    get:
+      tags: [Conversation]
+      summary: 查询会话详情（含消息历史与 Agent 轨迹摘要）
+      operationId: getConversation
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      responses:
+        '200':
+          description: 会话详情
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Conversation' }
+
+  /v1/conversations/{id}/claim:
+    post:
+      tags: [Conversation]
+      summary: 领取会话
+      description: 并发领取冲突返回 409。
+      operationId: claimConversation
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: 领取成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Conversation' }
+        '409':
+          description: 已被他人领取
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example:
+                code: "CONVERSATION_ALREADY_CLAIMED"
+                message: "会话已被其他客服领取"
+                trace_id: "trace-3001"
+                details: { assigned_agent_id: "u-3001" }
+                retryable: false
+
+  /v1/conversations/{id}/release:
+    post:
+      tags: [Conversation]
+      summary: 释放会话
+      operationId: releaseConversation
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: 释放成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Conversation' }
+
+  /v1/conversations/{id}/reassign:
+    post:
+      tags: [Conversation]
+      summary: 转派会话
+      operationId: reassignConversation
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReassignRequest' }
+            example: { target_agent_id: "u-3002", reason: "需更高级别客服处理" }
+      responses:
+        '200':
+          description: 转派成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Conversation' }
+
+  /v1/conversations/{id}/takeover:
+    post:
+      tags: [Conversation]
+      summary: 客服接管（停止 Agent 自动回复）
+      description: 接管后 Agent 停止自动回复，启用 Copilot 建议。
+      operationId: takeoverConversation
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: 接管成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Conversation' }
+
+  # --------------------------------------------------------------------------
+  # 长期记忆
+  # --------------------------------------------------------------------------
+  /v1/memories:
+    get:
+      tags: [Memory]
+      summary: 查看可见的长期记忆
+      description: |
+        对象级权限 — 先按 tenant_id/user_id/memory_type/status/classification 过滤。
+        默认返回 3-5 条，避免记忆淹没当前问题。
+      operationId: listMemories
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/PageCursor'
+        - name: memory_type
+          in: query
+          schema: { $ref: '#/components/schemas/MemoryType' }
+      responses:
+        '200':
+          description: 记忆列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MemoryList' }
+
+  /v1/memories/{id}:
+    patch:
+      tags: [Memory]
+      summary: 更正长期记忆
+      description: 用户可更正自己的长期记忆。变更后发布事件失效缓存与向量。
+      operationId: updateMemory
+      parameters:
+        - $ref: '#/components/parameters/MemoryId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MemoryUpdateRequest' }
+            example: { content_safe: "偏好靠窗座位", status: "ACTIVE" }
+      responses:
+        '200':
+          description: 更新成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Memory' }
+    delete:
+      tags: [Memory]
+      summary: 删除长期记忆
+      description: |
+        删除同时覆盖 MySQL、Qdrant、Redis 和备份生命周期任务。
+        发出向量索引删除事件，完成证明可查询。
+      operationId: deleteMemory
+      parameters:
+        - $ref: '#/components/parameters/MemoryId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          description: 删除任务已受理
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MemoryDeleteResponse' }
+              example:
+                memory_id: "mem-7001"
+                status: "DELETING"
+                deletion_job_id: "deljob-8001"
+
+  # --------------------------------------------------------------------------
+  # 知识库与文档上传
+  # --------------------------------------------------------------------------
+  /v1/knowledge-bases:
+    post:
+      tags: [KnowledgeBase]
+      summary: 创建知识库
+      operationId: createKnowledgeBase
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/KnowledgeBaseCreateRequest' }
+            example:
+              name: "交通票务政策"
+              code: "traffic_policy"
+              classification: "INTERNAL"
+              default_locale: "zh-CN"
+      responses:
+        '201':
+          description: 创建成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KnowledgeBase' }
+    get:
+      tags: [KnowledgeBase]
+      summary: 查询可见知识库
+      operationId: listKnowledgeBases
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/PageCursor'
+      responses:
+        '200':
+          description: 知识库列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KnowledgeBaseList' }
+
+  /v1/knowledge-bases/{id}/documents:
+    post:
+      tags: [KnowledgeBase]
+      summary: 创建文档上传任务（返回分片上传凭证）
+      description: |
+        100MB 上限。只签发 MinIO 分片上传地址，不把文件内容穿过 FastAPI。
+        上传完成后做 Hash、MIME、病毒、页数、压缩比和文档密级校验。
+      operationId: createUploadTask
+      parameters:
+        - $ref: '#/components/parameters/KnowledgeBaseId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UploadTaskRequest' }
+            example:
+              filename: "2026交通票务退款政策.pdf"
+              size_bytes: 52428800
+              mime_type: "application/pdf"
+              classification: "INTERNAL"
+              expected_hash: "sha256:abc123..."
+      responses:
+        '202':
+          description: 上传任务已创建
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UploadTask' }
+              example:
+                document_id: "doc-1"
+                upload_url: "https://minio.example.com/upload/doc-1?presigned=..."
+                upload_method: "MULTIPART"
+                max_size_bytes: 104857600
+                chunk_size_bytes: 5242880
+                status: "UPLOADED"
+                expires_at: "2026-07-12T11:00:00+08:00"
+
+  /v1/documents/{id}:
+    get:
+      tags: [Document]
+      summary: 查看文档入库状态
+      operationId: getDocument
+      parameters:
+        - $ref: '#/components/parameters/DocumentId'
+      responses:
+        '200':
+          description: 文档详情
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Document' }
+    delete:
+      tags: [Document]
+      summary: 删除文档和索引
+      description: 先权限撤销和逻辑删除，再异步清理向量、对象与缓存。
+      operationId: deleteDocument
+      parameters:
+        - $ref: '#/components/parameters/DocumentId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          description: 删除任务已受理
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DocumentDeleteResponse' }
+
+  /v1/documents/{id}/chunks:
+    get:
+      tags: [Document]
+      summary: 查看文档切片预览
+      operationId: listDocumentChunks
+      parameters:
+        - $ref: '#/components/parameters/DocumentId'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/PageCursor'
+      responses:
+        '200':
+          description: 切片列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChunkList' }
+
+  /v1/documents/{id}/jobs:
+    get:
+      tags: [Document]
+      summary: 查看文档入库任务时间线
+      description: 状态机 UPLOADED→VALIDATING→PARSING→CHUNKING→EMBEDDING→INDEXING→VERIFYING→ACTIVE。
+      operationId: listDocumentJobs
+      parameters:
+        - $ref: '#/components/parameters/DocumentId'
+      responses:
+        '200':
+          description: 任务时间线
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DocumentJobList' }
+
+  # --------------------------------------------------------------------------
+  # 管理后台 — 用户/角色/部门
+  # --------------------------------------------------------------------------
+  /admin/v1/auth/users:
+    post:
+      tags: [AdminUser]
+      summary: 创建用户/管理账号
+      description: 管理端账号+强密码+MFA。高危权限变更需二次确认+原因+审计。
+      operationId: adminCreateUser
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UserCreateRequest' }
+      responses:
+        '201':
+          description: 创建成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+    get:
+      tags: [AdminUser]
+      summary: 查询用户列表
+      operationId: adminListUsers
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/PageCursor'
+      responses:
+        '200':
+          description: 用户列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserList' }
+
+  /admin/v1/roles:
+    post:
+      tags: [AdminUser]
+      summary: 创建角色与权限
+      operationId: adminCreateRole
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RoleCreateRequest' }
+      responses:
+        '201':
+          description: 创建成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Role' }
+
+  /admin/v1/departments:
+    post:
+      tags: [AdminUser]
+      summary: 创建部门/城市/运营主体层级与数据范围
+      operationId: adminCreateDepartment
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DepartmentCreateRequest' }
+      responses:
+        '201':
+          description: 创建成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Department' }
+
+  # --------------------------------------------------------------------------
+  # 管理后台 — 场景编排
+  # --------------------------------------------------------------------------
+  /admin/v1/scenes:
+    post:
+      tags: [AdminScene]
+      summary: 创建业务场景草稿
+      description: 场景生命周期 DRAFT→REVIEWING→PUBLISHED→RETIRED。发布需审批。
+      operationId: adminCreateScene
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SceneCreateRequest' }
+      responses:
+        '201':
+          description: 草稿创建成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Scene' }
+    get:
+      tags: [AdminScene]
+      summary: 查询场景列表
+      operationId: adminListScenes
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/PageCursor'
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/SceneStatus' }
+      responses:
+        '200':
+          description: 场景列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SceneList' }
+
+  /admin/v1/scenes/{id}/review:
+    post:
+      tags: [AdminScene]
+      summary: 提交场景审核
+      operationId: adminReviewScene
+      parameters:
+        - $ref: '#/components/parameters/SceneId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: 已提交审核
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Scene' }
+
+  /admin/v1/scenes/{id}/publish:
+    post:
+      tags: [AdminScene]
+      summary: 发布场景版本
+      description: |
+        发布必须经过权限校验和审批，不能直接在线修改正在运行的版本。
+        发布新版本不破坏暂停中的旧 Run（graph_version 兼容）。
+      operationId: adminPublishScene
+      parameters:
+        - $ref: '#/components/parameters/SceneId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: 发布成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Scene' }
+
+  # --------------------------------------------------------------------------
+  # 管理后台 — Agent/Prompt/Tool 配置
+  # --------------------------------------------------------------------------
+  /admin/v1/agents:
+    post:
+      tags: [AdminAgent]
+      summary: 创建/更新 Agent 配置
+      operationId: adminCreateAgent
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentDefCreateRequest' }
+      responses:
+        '201':
+          description: 创建成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentDef' }
+    get:
+      tags: [AdminAgent]
+      summary: 查询 Agent 列表
+      operationId: adminListAgents
+      responses:
+        '200':
+          description: Agent 列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentDefList' }
+
+  /admin/v1/prompts:
+    post:
+      tags: [AdminAgent]
+      summary: 创建 Prompt 版本
+      description: Prompt 编辑器带版本/变量/diff/回滚。敏感值禁止写入 Prompt。
+      operationId: adminCreatePrompt
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PromptVersionCreateRequest' }
+      responses:
+        '201':
+          description: 创建成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PromptVersion' }
+
+  /admin/v1/tools:
+    post:
+      tags: [AdminAgent]
+      summary: 注册 Tool
+      description: |
+        Tool 注册信息：name/version/schema/权限/risk/timeout/幂等要求。
+        只向模型暴露当前用户、场景可使用的 Tool。
+      operationId: adminCreateTool
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ToolDefCreateRequest' }
+      responses:
+        '201':
+          description: 注册成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ToolDef' }
+    get:
+      tags: [AdminAgent]
+      summary: 查询 Tool 注册表
+      operationId: adminListTools
+      responses:
+        '200':
+          description: Tool 列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ToolDefList' }
+
+  # --------------------------------------------------------------------------
+  # 管理后台 — 知识库与 ACL
+  # --------------------------------------------------------------------------
+  /admin/v1/knowledge-bases:
+    post:
+      tags: [AdminKnowledgeBase]
+      summary: 创建知识库（带 ACL/分级配置）
+      operationId: adminCreateKnowledgeBase
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/KnowledgeBaseAdminCreateRequest' }
+      responses:
+        '201':
+          description: 创建成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KnowledgeBase' }
+
+  # --------------------------------------------------------------------------
+  # 管理后台 — 审批中心
+  # --------------------------------------------------------------------------
+  /admin/v1/approvals:
+    get:
+      tags: [AdminApproval]
+      summary: 查询待审批动作
+      description: 支持待办/已完成/已过期/已拒绝筛选。高危动作不支持批量审批。
+      operationId: adminListApprovals
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/PageCursor'
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/PendingActionStatus' }
+      responses:
+        '200':
+          description: 审批列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApprovalList' }
+
+  /admin/v1/approvals/{id}/decision:
+    post:
+      tags: [AdminApproval]
+      summary: 审批/拒绝
+      description: |
+        审批人必要时需 MFA。决策后重新校验订单版本、金额、业务状态。
+        拒绝恢复路径也需可执行。高危动作重复执行 = 0。
+      operationId: adminDecideApproval
+      parameters:
+        - $ref: '#/components/parameters/ApprovalId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApprovalDecisionRequest' }
+            example:
+              decision: "APPROVED"
+              reason: "金额在权限范围内"
+              mfa_code: "654321"
+      responses:
+        '200':
+          description: 决策已记录
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApprovalDecision' }
+
+  # --------------------------------------------------------------------------
+  # 管理后台 — 文档解析与索引任务
+  # --------------------------------------------------------------------------
+  /admin/v1/rag/jobs:
+    get:
+      tags: [AdminRagJob]
+      summary: 查询文档解析和索引任务
+      description: 支持 OCR 置信度、表格预览、告警、失败原因、重解析/重嵌入/撤销发布/删除。
+      operationId: adminListRagJobs
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/PageCursor'
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/DocumentStatus' }
+      responses:
+        '200':
+          description: 任务列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RagJobList' }
+
+  # --------------------------------------------------------------------------
+  # 管理后台 — Token 预算与审计
+  # --------------------------------------------------------------------------
+  /admin/v1/token-usage:
+    get:
+      tags: [TokenUsage]
+      summary: 查询 Token 预算与应急额度
+      description: |
+        固定展示 1.4亿/1.7亿/2亿/2.2亿/2.4亿阈值。
+        2亿触发应急额度（原因/时间/触发人/剩余）；2.4亿硬停（受影响业务+豁免核心链路）。
+      operationId: adminGetTokenUsage
+      parameters:
+        - name: period
+          in: query
+          schema: { type: string, enum: [today, month] }
+        - name: tenant_id
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: Token 用量
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenUsage' }
+              example:
+                period: "today"
+                date: "2026-07-12"
+                timezone: "Asia/Shanghai"
+                total_tokens: 168000000
+                soft_limit: 200000000
+                hard_limit: 240000000
+                thresholds:
+                  - { tokens: 140000000, level: "WARN", action: "普通告警" }
+                  - { tokens: 170000000, level: "HIGH", action: "关闭离线评测/非关键记忆/多Query" }
+                  - { tokens: 200000000, level: "P1", action: "启用20%应急额度" }
+                  - { tokens: 220000000, level: "P0", action: "只保留核心链路" }
+                  - { tokens: 240000000, level: "HARD_STOP", action: "停止非豁免模型调用" }
+                breakdown:
+                  - { model: "glm-4.5", input_tokens: 120000000, output_tokens: 48000000 }
+                  - { model: "qwen-27b", input_tokens: 0, output_tokens: 0 }
+                emergency_quota:
+                  activated: false
+                  remaining: 40000000
+
+  /admin/v1/audit-events:
+    get:
+      tags: [Audit]
+      summary: 查询审计事件
+      description: |
+        覆盖权限/登录/Tool/审批/知识发布/场景发布/break-glass。默认脱敏。
+        审计完整率目标 100%。
+      operationId: adminListAuditEvents
+      parameters:
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/PageCursor'
+        - name: action
+          in: query
+          schema: { type: string }
+        - name: tenant_id
+          in: query
+          schema: { type: string }
+        - name: from
+          in: query
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          schema: { type: string, format: date-time }
+      responses:
+        '200':
+          description: 审计事件列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuditEventList' }
+
+  /admin/v1/system-health:
+    get:
+      tags: [Health]
+      summary: 系统健康大盘
+      description: API/Kafka/MySQL/Redis/Qdrant/MinIO/Provider 健康。
+      operationId: adminGetSystemHealth
+      responses:
+        '200':
+          description: 系统健康
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SystemHealth' }
+
+# ============================================================================
+# Components
+# ============================================================================
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Keycloak OIDC 签发的 JWT。claims 含 sub/tenant_id/roles/auth_level/session_id。
+
+  parameters:
+    IdempotencyKey:
+      name: x-idempotency-key
+      in: header
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 128 }
+      description: |
+        幂等键。所有写接口必填。同一租户+主体+接口+Key 在 24h 内返回同一业务结果。
+        Body Hash 不同返回 409 IDEMPOTENCY_CONFLICT。
+    PageSize:
+      name: page[size]
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    PageCursor:
+      name: page[cursor]
+      in: query
+      required: false
+      schema: { type: string }
+      description: 上一次响应的 next_cursor。
+    ThreadId:
+      name: thread_id
+      in: path
+      required: true
+      schema: { type: string }
+    RunId:
+      name: run_id
+      in: path
+      required: true
+      schema: { type: string }
+    OrderId:
+      name: order_id
+      in: path
+      required: true
+      schema: { type: string }
+    ActionId:
+      name: action_id
+      in: path
+      required: true
+      schema: { type: string }
+    ConversationId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+    MemoryId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+    KnowledgeBaseId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+    DocumentId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+    SceneId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+    ApprovalId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+
+  responses:
+    Unauthorized:
+      description: 未认证或令牌过期（401 自动重认证）
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            code: "AUTH_TOKEN_EXPIRED"
+            message: "令牌已过期"
+            trace_id: "trace-3001"
+            details: {}
+            retryable: false
+    Forbidden:
+      description: |
+        无权访问（403 显示无权原因但不泄露资源存在性）。
+        统一返回 FORBIDDEN，不区分"无权"与"不存在"。
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            code: "FORBIDDEN"
+            message: "无权访问该资源"
+            trace_id: "trace-3001"
+            details: {}
+            retryable: false
+    RateLimited:
+      description: 触发限流
+      headers:
+        Retry-After:
+          schema: { type: integer }
+          description: 建议重试等待秒数
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            code: "RATE_LIMITED"
+            message: "请求过于频繁，请稍后重试"
+            trace_id: "trace-3001"
+            details: { retry_after_seconds: 60 }
+            retryable: true
+    IdempotencyConflict:
+      description: 幂等键冲突（Body Hash 不同）
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            code: "IDEMPOTENCY_CONFLICT"
+            message: "请求体与已记录的幂等键不匹配"
+            trace_id: "trace-3001"
+            details: { existing_run_id: "run-2001" }
+            retryable: false
+
+  schemas:
+    # ------------------------------------------------------------------------
+    # 通用
+    # ------------------------------------------------------------------------
+    Error:
+      type: object
+      required: [code, message, trace_id, retryable]
+      properties:
+        code: { type: string, description: '业务错误码，格式 DOMAIN_REASON，见 docs/api/error-codes.md' }
+        message: { type: string, description: 人类可读消息（不泄露敏感信息） }
+        trace_id: { type: string, description: 链路追踪 ID，前端 TraceIdLink 组件依赖 }
+        details: { type: object, additionalProperties: true, description: 附加上下文 }
+        retryable: { type: boolean, description: 'true=瞬时错误可重试；false=永久业务拒绝' }
+
+    Page:
+      type: object
+      description: 游标分页信封
+      properties:
+        next_cursor:
+          type: string
+          nullable: true
+          description: null 表示无更多数据
+
+    HealthLive:
+      type: object
+      properties:
+        status: { type: string }
+        timestamp: { type: string, format: date-time }
+
+    HealthReady:
+      type: object
+      properties:
+        status: { type: string }
+        checks: { type: object, additionalProperties: { type: string } }
+        timestamp: { type: string, format: date-time }
+
+    Version:
+      type: object
+      properties:
+        service: { type: string }
+        version: { type: string }
+        git_commit: { type: string }
+        build_time: { type: string, format: date-time }
+
+    # ------------------------------------------------------------------------
+    # 认证
+    # ------------------------------------------------------------------------
+    OtpSendRequest:
+      type: object
+      required: [phone, scene]
+      properties:
+        phone: { type: string, description: 手机号（E.164 或 11 位国内号） }
+        scene: { type: string, enum: [LOGIN, HIGH_RISK_REVERIFY] }
+    OtpSendResponse:
+      type: object
+      properties:
+        sent: { type: boolean }
+        retry_after_seconds: { type: integer }
+        scene: { type: string }
+    OtpVerifyRequest:
+      type: object
+      required: [phone, code, scene]
+      properties:
+        phone: { type: string }
+        code: { type: string, description: 6 位短信验证码 }
+        scene: { type: string, enum: [LOGIN, HIGH_RISK_REVERIFY] }
+    RefreshRequest:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token: { type: string }
+    TokenSet:
+      type: object
+      required: [access_token, token_type, expires_in, security_context]
+      properties:
+        access_token: { type: string }
+        token_type: { type: string, default: "Bearer" }
+        expires_in: { type: integer }
+        refresh_token: { type: string }
+        security_context: { $ref: '#/components/schemas/SecurityContext' }
+    SecurityContext:
+      type: object
+      description: JWT 可信 claims（禁止客户端覆盖 tenant_id/user_id）
+      required: [user_id, tenant_id, roles, auth_level, session_id]
+      properties:
+        user_id: { type: string }
+        tenant_id: { type: string }
+        roles: { type: array, items: { type: string } }
+        department_id: { type: string, nullable: true }
+        city_codes: { type: array, items: { type: string }, nullable: true }
+        auth_level: { type: string, enum: [OTP, PASSWORD, MFA] }
+        session_id: { type: string }
+
+    # ------------------------------------------------------------------------
+    # Thread / Run
+    # ------------------------------------------------------------------------
+    ThreadCreateRequest:
+      type: object
+      required: [client_context]
+      properties:
+        title: { type: string }
+        scene_code: { type: string }
+        client_context: { $ref: '#/components/schemas/ClientContext' }
+    ClientContext:
+      type: object
+      properties:
+        timezone: { type: string, default: "Asia/Shanghai" }
+        locale: { type: string, default: "zh-CN" }
+    Thread:
+      type: object
+      required: [thread_id, tenant_id, user_id, status, created_at]
+      properties:
+        thread_id: { type: string }
+        tenant_id: { type: string }
+        user_id: { type: string }
+        title: { type: string, nullable: true }
+        scene_code: { type: string, nullable: true }
+        status: { type: string, enum: [ACTIVE, ARCHIVED, DELETED] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    ThreadList:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Thread' } }
+        next_cursor: { type: string, nullable: true }
+
+    RunCreateRequest:
+      type: object
+      required: [thread_id, query]
+      properties:
+        thread_id: { type: string }
+        query: { type: string, maxLength: 8000 }
+        attachments: { type: array, items: { $ref: '#/components/schemas/Attachment' } }
+        response_mode: { type: string, enum: [stream, blocking], default: "stream" }
+        client_context: { $ref: '#/components/schemas/ClientContext' }
+    Attachment:
+      type: object
+      properties:
+        type: { type: string }
+        uri: { type: string }
+        mime_type: { type: string }
+    RunCreateResponse:
+      type: object
+      required: [run_id, status, stream_url, trace_id]
+      properties:
+        run_id: { type: string }
+        status: { type: string, enum: [QUEUED, RUNNING] }
+        stream_url: { type: string }
+        trace_id: { type: string }
+    Run:
+      type: object
+      required: [run_id, thread_id, tenant_id, status, created_at, trace_id]
+      properties:
+        run_id: { type: string }
+        thread_id: { type: string }
+        tenant_id: { type: string }
+        user_id: { type: string }
+        status: { $ref: '#/components/schemas/RunStatus' }
+        stop_reason: { type: string, nullable: true }
+        final_answer: { type: string, nullable: true }
+        citations: { type: array, items: { $ref: '#/components/schemas/Citation' } }
+        usage: { $ref: '#/components/schemas/Usage', nullable: true }
+        versions: { $ref: '#/components/schemas/RunVersions', nullable: true }
+        created_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time, nullable: true }
+        trace_id: { type: string }
+    RunStatus:
+      type: string
+      enum: [QUEUED, RUNNING, INTERRUPTED, COMPLETED, FAILED, CANCELLED]
+      description: Run 生命周期状态。INTERRUPTED 表示等待审批/补充输入。
+    RunVersions:
+      type: object
+      description: Run 详情可回溯的配置版本
+      properties:
+        scene_version: { type: integer }
+        prompt_version: { type: integer }
+        policy_version: { type: string }
+        graph_version: { type: integer }
+        model_route_version: { type: integer }
+    Citation:
+      type: object
+      description: 引用来源（可回到具体文档/版本/页码/章节）
+      properties:
+        document_id: { type: string }
+        version: { type: integer }
+        page: { type: integer, nullable: true }
+        section: { type: string, nullable: true }
+        chunk_id: { type: string, nullable: true }
+        score: { type: number, format: float, nullable: true }
+    Usage:
+      type: object
+      properties:
+        model: { type: string }
+        input_tokens: { type: integer }
+        output_tokens: { type: integer }
+        cached_input_tokens: { type: integer }
+        estimated_cost: { type: string, description: '字符串十进制，如 "0.0240"' }
+        currency: { type: string, default: "CNY" }
+    RunCancelResponse:
+      type: object
+      properties:
+        run_id: { type: string }
+        status: { type: string }
+    RunResumeRequest:
+      type: object
+      required: [action_id, resume_type]
+      properties:
+        action_id: { type: string }
+        resume_type: { type: string, enum: [APPROVAL, SUPPLEMENT_INPUT] }
+        approval_decision: { type: string, enum: [APPROVED, REJECTED], nullable: true }
+        supplement_input: { type: object, nullable: true, additionalProperties: true }
+        approver_context: { type: object, additionalProperties: true }
+    RunResumeResponse:
+      type: object
+      properties:
+        run_id: { type: string }
+        status: { type: string }
+        stream_url: { type: string }
+
+    # ------------------------------------------------------------------------
+    # SSE
+    # ------------------------------------------------------------------------
+    SseStream:
+      type: object
+      description: |
+        SSE 事件流。每个事件由 `event:`/`data:`/`id:` 组成。
+        事件类型固定 7 类：queued/running/token/tool/interrupt/completed/failed。
+        详见 docs/api/sse-events.md。
+
+    # ------------------------------------------------------------------------
+    # 订单与动作
+    # ------------------------------------------------------------------------
+    Order:
+      type: object
+      required: [order_id, tenant_id, order_status, amount, currency]
+      properties:
+        order_id: { type: string }
+        tenant_id: { type: string }
+        passenger_id: { type: string }
+        passenger_name_masked: { type: string, description: '脱敏，如 "张*"' }
+        passenger_phone_masked: { type: string, description: '脱敏，如 "138****8000"' }
+        order_status: { $ref: '#/components/schemas/OrderStatus' }
+        ticket_type: { type: string, enum: [RIDE_TICKET, EXPRESS, CARPOOL] }
+        route: { type: string }
+        depart_at: { type: string, format: date-time }
+        amount: { type: string, description: '字符串十进制，如 "86.50"' }
+        currency: { type: string, default: "CNY" }
+        refundable: { type: boolean }
+        refund_deadline: { type: string, format: date-time, nullable: true }
+        version: { type: integer, description: 乐观锁版本 }
+    OrderStatus:
+      type: string
+      enum: [CREATED, PAID, COMPLETED, CANCELLED, REFUNDING, REFUNDED]
+    OrderList:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Order' } }
+        next_cursor: { type: string, nullable: true }
+    OrderActionRequest:
+      type: object
+      required: [action_type]
+      properties:
+        action_type: { type: string, enum: [TICKET_CHANGE, TICKET_REFUND, CANCEL_TRIP] }
+        reason: { type: string }
+        requested_amount: { type: string, description: '字符串十进制' }
+    PendingAction:
+      type: object
+      required: [action_id, status, action_type, requires_approval, created_at]
+      properties:
+        action_id: { type: string }
+        order_id: { type: string, nullable: true }
+        action_type: { type: string }
+        status: { $ref: '#/components/schemas/PendingActionStatus' }
+        risk_level: { type: string, enum: [NONE, LOW, MEDIUM, HIGH] }
+        requested_amount: { type: string, nullable: true }
+        currency: { type: string, default: "CNY" }
+        requires_approval: { type: boolean }
+        approval_reason: { type: string, nullable: true }
+        idempotency_key: { type: string, nullable: true }
+        expires_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+    PendingActionStatus:
+      type: string
+      enum: [PENDING_APPROVAL, APPROVED, REJECTED, EXPIRED, EXECUTING, UNKNOWN, COMPLETED]
+      description: |
+        待办动作状态枚举（前端 F05 钉死）。
+        UNKNOWN 表示 Tool 超时未知，禁止重复点击，通过 action_id 查询结果。
+
+    # ------------------------------------------------------------------------
+    # 转人工 / 会话
+    # ------------------------------------------------------------------------
+    HandoffRequest:
+      type: object
+      required: [thread_id, reason]
+      properties:
+        thread_id: { type: string }
+        reason: { type: string }
+        summary: { type: string }
+    Handoff:
+      type: object
+      properties:
+        handoff_id: { type: string }
+        thread_id: { type: string }
+        conversation_id: { type: string }
+        status: { type: string, enum: [PENDING, ASSIGNED, RESOLVED, CLOSED] }
+        reason: { type: string }
+        summary: { type: string }
+        assigned_queue_id: { type: string, nullable: true }
+        assigned_agent_id: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+    Conversation:
+      type: object
+      properties:
+        conversation_id: { type: string }
+        tenant_id: { type: string }
+        customer_id: { type: string }
+        status: { type: string, enum: [OPEN, BOT_HANDLING, HUMAN_HANDLING, RESOLVED, CLOSED] }
+        current_intent: { type: string, nullable: true }
+        risk_level: { type: string, enum: [NONE, LOW, MEDIUM, HIGH, CRITICAL] }
+        assigned_agent_id: { type: string, nullable: true }
+        messages: { type: array, items: { $ref: '#/components/schemas/Message' } }
+        agent_trajectory: { type: array, items: { type: object }, description: Agent 轨迹摘要 }
+        created_at: { type: string, format: date-time }
+    ConversationList:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Conversation' } }
+        next_cursor: { type: string, nullable: true }
+    ReassignRequest:
+      type: object
+      required: [target_agent_id]
+      properties:
+        target_agent_id: { type: string }
+        reason: { type: string }
+    Message:
+      type: object
+      properties:
+        message_id: { type: string }
+        sender_type: { type: string, enum: [CUSTOMER, AI, AGENT, SYSTEM] }
+        message_type: { type: string, enum: [TEXT, IMAGE, FILE, EVENT, FORM] }
+        content_text: { type: string }
+        llm_generated: { type: boolean }
+        created_at: { type: string, format: date-time }
+
+    # ------------------------------------------------------------------------
+    # 记忆
+    # ------------------------------------------------------------------------
+    Memory:
+      type: object
+      required: [memory_id, tenant_id, user_id, memory_type, status, created_at]
+      properties:
+        memory_id: { type: string }
+        tenant_id: { type: string }
+        user_id: { type: string }
+        memory_type: { $ref: '#/components/schemas/MemoryType' }
+        content_safe: { type: string, description: 已脱敏内容 }
+        source_type: { type: string }
+        source_ids: { type: array, items: { type: string } }
+        confidence: { type: number, format: float }
+        importance: { type: number, format: float }
+        valid_from: { type: string, format: date-time }
+        valid_until: { type: string, format: date-time, nullable: true }
+        consent_scope: { type: string, nullable: true }
+        classification: { $ref: '#/components/schemas/DataClassification' }
+        status: { $ref: '#/components/schemas/MemoryStatus' }
+        created_at: { type: string, format: date-time }
+        last_accessed_at: { type: string, format: date-time, nullable: true }
+    MemoryType:
+      type: string
+      enum: [EPISODIC, PROFILE, PREFERENCE, FACT]
+    MemoryStatus:
+      type: string
+      enum: [ACTIVE, SUPERSEDED, DISPUTED, DELETED]
+    MemoryList:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Memory' } }
+        next_cursor: { type: string, nullable: true }
+    MemoryUpdateRequest:
+      type: object
+      properties:
+        content_safe: { type: string }
+        status: { $ref: '#/components/schemas/MemoryStatus' }
+    MemoryDeleteResponse:
+      type: object
+      properties:
+        memory_id: { type: string }
+        status: { type: string }
+        deletion_job_id: { type: string }
+
+    # ------------------------------------------------------------------------
+    # 知识库 / 文档 / 切片
+    # ------------------------------------------------------------------------
+    KnowledgeBaseCreateRequest:
+      type: object
+      required: [name, code, classification]
+      properties:
+        name: { type: string }
+        code: { type: string }
+        classification: { $ref: '#/components/schemas/DataClassification' }
+        default_locale: { type: string, default: "zh-CN" }
+    KnowledgeBaseAdminCreateRequest:
+      type: object
+      required: [name, code, classification, acl]
+      properties:
+        name: { type: string }
+        code: { type: string }
+        classification: { $ref: '#/components/schemas/DataClassification' }
+        default_locale: { type: string, default: "zh-CN" }
+        acl: { $ref: '#/components/schemas/ResourceAcl' }
+        city_codes: { type: array, items: { type: string } }
+    KnowledgeBase:
+      type: object
+      properties:
+        kb_id: { type: string }
+        tenant_id: { type: string }
+        name: { type: string }
+        code: { type: string }
+        classification: { $ref: '#/components/schemas/DataClassification' }
+        default_locale: { type: string }
+        status: { type: string, enum: [ACTIVE, DISABLED] }
+        created_at: { type: string, format: date-time }
+    KnowledgeBaseList:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/KnowledgeBase' } }
+        next_cursor: { type: string, nullable: true }
+    ResourceAcl:
+      type: object
+      description: 资源 ACL（用户 A 可读知识库 K1，不可读 K2）
+      properties:
+        acl_users: { type: array, items: { type: string } }
+        acl_groups: { type: array, items: { type: string } }
+        data_scope: { $ref: '#/components/schemas/DataScope' }
+    UploadTaskRequest:
+      type: object
+      required: [filename, size_bytes, mime_type, classification]
+      properties:
+        filename: { type: string }
+        size_bytes: { type: integer, maximum: 104857600, description: '最大 100MB' }
+        mime_type: { type: string, enum: [application/pdf, application/vnd.openxmlformats-officedocument.wordprocessingml.document, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, text/html, image/png, image/jpeg] }
+        classification: { $ref: '#/components/schemas/DataClassification' }
+        expected_hash: { type: string, description: 'sha256:...' }
+    UploadTask:
+      type: object
+      properties:
+        document_id: { type: string }
+        upload_url: { type: string, description: MinIO 分片上传预签名地址 }
+        upload_method: { type: string, enum: [MULTIPART, PUT] }
+        max_size_bytes: { type: integer }
+        chunk_size_bytes: { type: integer }
+        status: { $ref: '#/components/schemas/DocumentStatus' }
+        expires_at: { type: string, format: date-time }
+    Document:
+      type: object
+      properties:
+        document_id: { type: string }
+        kb_id: { type: string }
+        title: { type: string }
+        source_type: { type: string }
+        active_version: { type: integer }
+        status: { $ref: '#/components/schemas/DocumentStatus' }
+        classification: { $ref: '#/components/schemas/DataClassification' }
+        versions: { type: array, items: { $ref: '#/components/schemas/DocumentVersion' } }
+        created_at: { type: string, format: date-time }
+    DocumentStatus:
+      type: string
+      enum: [UPLOADED, VALIDATING, PARSING, CHUNKING, EMBEDDING, INDEXING, VERIFYING, ACTIVE, FAILED, PARTIAL, QUARANTINED]
+      description: 文档状态机（架构 §10.2）
+    DocumentVersion:
+      type: object
+      properties:
+        version_no: { type: integer }
+        source_hash: { type: string }
+        parser_version: { type: string }
+        chunker_version: { type: string }
+        embedding_model: { type: string }
+        embedding_version: { type: string }
+        status: { type: string, enum: [STAGING, ACTIVE, FAILED, ARCHIVED] }
+        chunk_count: { type: integer }
+    DocumentDeleteResponse:
+      type: object
+      properties:
+        document_id: { type: string }
+        status: { type: string }
+        deletion_job_id: { type: string }
+    Chunk:
+      type: object
+      properties:
+        chunk_id: { type: string }
+        document_id: { type: string }
+        document_version: { type: integer }
+        chunk_type: { type: string }
+        section_path: { type: array, items: { type: string } }
+        page_start: { type: integer }
+        page_end: { type: integer }
+        content_text: { type: string }
+        content_hash: { type: string }
+        is_active: { type: boolean }
+    ChunkList:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Chunk' } }
+        next_cursor: { type: string, nullable: true }
+    DocumentJob:
+      type: object
+      properties:
+        job_id: { type: string }
+        document_id: { type: string }
+        stage: { $ref: '#/components/schemas/DocumentStatus' }
+        status: { type: string, enum: [RUNNING, SUCCEEDED, FAILED] }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time, nullable: true }
+        error_message: { type: string, nullable: true }
+        ocr_confidence: { type: number, format: float, nullable: true }
+    DocumentJobList:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/DocumentJob' } }
+
+    # ------------------------------------------------------------------------
+    # 管理后台 — 用户/角色/部门
+    # ------------------------------------------------------------------------
+    User:
+      type: object
+      properties:
+        user_id: { type: string }
+        tenant_id: { type: string }
+        username: { type: string }
+        display_name: { type: string }
+        user_type: { type: string, enum: [PASSENGER, CUSTOMER_SERVICE, SUPERVISOR, KNOWLEDGE_EDITOR, POLICY_REVIEWER, AUDITOR, TENANT_ADMIN, PLATFORM_ADMIN] }
+        status: { type: string, enum: [ACTIVE, DISABLED, LOCKED] }
+        roles: { type: array, items: { type: string } }
+        mfa_enabled: { type: boolean }
+        created_at: { type: string, format: date-time }
+    UserCreateRequest:
+      type: object
+      required: [username, user_type]
+      properties:
+        username: { type: string }
+        display_name: { type: string }
+        user_type: { type: string }
+        role_codes: { type: array, items: { type: string } }
+        department_id: { type: string }
+        city_codes: { type: array, items: { type: string } }
+        require_mfa: { type: boolean, default: true }
+    UserList:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/User' } }
+        next_cursor: { type: string, nullable: true }
+    Role:
+      type: object
+      properties:
+        role_id: { type: string }
+        tenant_id: { type: string }
+        role_code: { type: string }
+        role_name: { type: string }
+        permissions: { type: array, items: { $ref: '#/components/schemas/Permission' } }
+        data_scope: { $ref: '#/components/schemas/DataScope' }
+        status: { type: string, enum: [ACTIVE, DISABLED] }
+    RoleCreateRequest:
+      type: object
+      required: [role_code, role_name, permissions]
+      properties:
+        role_code: { type: string }
+        role_name: { type: string }
+        permissions: { type: array, items: { type: string } }
+        data_scope: { $ref: '#/components/schemas/DataScope' }
+    Permission:
+      type: object
+      properties:
+        permission_code: { type: string }
+        permission_name: { type: string }
+        permission_group: { type: string }
+    Department:
+      type: object
+      properties:
+        department_id: { type: string }
+        tenant_id: { type: string }
+        name: { type: string }
+        parent_id: { type: string, nullable: true }
+        city_codes: { type: array, items: { type: string } }
+        data_scope: { $ref: '#/components/schemas/DataScope' }
+    DepartmentCreateRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        parent_id: { type: string }
+        city_codes: { type: array, items: { type: string } }
+        data_scope: { $ref: '#/components/schemas/DataScope' }
+    DataScope:
+      type: string
+      enum: [SELF, DEPARTMENT, CITY, TENANT, PLATFORM]
+      description: 数据范围（前端 §3 钉死）
+
+    # ------------------------------------------------------------------------
+    # 管理后台 — 场景/Agent/Prompt/Tool
+    # ------------------------------------------------------------------------
+    Scene:
+      type: object
+      required: [scene_id, scene_code, version, status]
+      properties:
+        scene_id: { type: string }
+        tenant_id: { type: string }
+        scene_code: { type: string }
+        version: { type: integer }
+        status: { $ref: '#/components/schemas/SceneStatus' }
+        intents: { type: array, items: { type: string } }
+        agents: { type: array, items: { type: string } }
+        knowledge_bases: { type: array, items: { type: string } }
+        tools: { type: array, items: { type: string } }
+        approval_tools: { type: array, items: { type: string } }
+        primary_model: { type: string }
+        fallback_model: { type: string }
+        max_agents_per_run: { type: integer }
+        max_parallel_agents: { type: integer }
+        max_iterations: { type: integer }
+        max_tool_calls: { type: integer }
+        max_tokens_per_run: { type: integer }
+    SceneStatus:
+      type: string
+      enum: [DRAFT, REVIEWING, PUBLISHED, RETIRED]
+      description: 场景生命周期（前端 F09 钉死）
+    SceneCreateRequest:
+      type: object
+      required: [scene_code, intents, agents]
+      properties:
+        scene_code: { type: string }
+        intents: { type: array, items: { type: string } }
+        agents: { type: array, items: { type: string } }
+        knowledge_bases: { type: array, items: { type: string } }
+        tools: { type: array, items: { type: string } }
+        approval_tools: { type: array, items: { type: string } }
+        primary_model: { type: string }
+        fallback_model: { type: string }
+    SceneList:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Scene' } }
+        next_cursor: { type: string, nullable: true }
+    AgentDef:
+      type: object
+      properties:
+        agent_id: { type: string }
+        agent_code: { type: string }
+        name: { type: string }
+        type: { type: string, enum: [SUPERVISOR, ORDER_AGENT, POLICY_RAG_AGENT, AFTER_SALES_AGENT, HANDOFF_AGENT, RESPONSE_AGENT] }
+        prompt_version: { type: integer }
+        tools: { type: array, items: { type: string } }
+        model_policy: { type: string }
+        status: { type: string, enum: [ACTIVE, DISABLED] }
+    AgentDefCreateRequest:
+      type: object
+      required: [agent_code, name, type]
+      properties:
+        agent_code: { type: string }
+        name: { type: string }
+        type: { type: string }
+        prompt_version: { type: integer }
+        tools: { type: array, items: { type: string } }
+        model_policy: { type: string }
+    AgentDefList:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/AgentDef' } }
+    PromptVersion:
+      type: object
+      properties:
+        prompt_id: { type: string }
+        version: { type: integer }
+        name: { type: string }
+        content: { type: string }
+        variables: { type: array, items: { type: string } }
+        status: { type: string, enum: [DRAFT, PUBLISHED, RETIRED] }
+        created_at: { type: string, format: date-time }
+    PromptVersionCreateRequest:
+      type: object
+      required: [name, content]
+      properties:
+        name: { type: string }
+        content: { type: string, description: 敏感值禁止写入 }
+        variables: { type: array, items: { type: string } }
+    ToolDef:
+      type: object
+      properties:
+        tool_id: { type: string }
+        name: { type: string }
+        version: { type: integer }
+        schema: { type: object, additionalProperties: true }
+        risk_level: { type: string, enum: [NONE, LOW, MEDIUM, HIGH] }
+        side_effect: { type: string, enum: [READ, WRITE] }
+        required_permission: { type: string }
+        timeout_ms: { type: integer }
+        max_retries: { type: integer }
+        requires_idempotency_key: { type: boolean }
+        approval_policy: { type: string }
+        status: { type: string, enum: [ACTIVE, DISABLED] }
+    ToolDefCreateRequest:
+      type: object
+      required: [name, version, schema, risk_level]
+      properties:
+        name: { type: string }
+        version: { type: integer }
+        schema: { type: object, additionalProperties: true }
+        risk_level: { type: string, enum: [NONE, LOW, MEDIUM, HIGH] }
+        side_effect: { type: string, enum: [READ, WRITE] }
+        required_permission: { type: string }
+        timeout_ms: { type: integer }
+        max_retries: { type: integer, default: 0 }
+        requires_idempotency_key: { type: boolean }
+        approval_policy: { type: string }
+    ToolDefList:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/ToolDef' } }
+
+    # ------------------------------------------------------------------------
+    # 审批 / RAG 任务 / Token / 审计
+    # ------------------------------------------------------------------------
+    Approval:
+      type: object
+      properties:
+        approval_id: { type: string }
+        action_id: { type: string }
+        tenant_id: { type: string }
+        status: { $ref: '#/components/schemas/PendingActionStatus' }
+        action_type: { type: string }
+        risk_level: { type: string }
+        requested_amount: { type: string, nullable: true }
+        currency: { type: string, default: "CNY" }
+        original_intent: { type: string }
+        order_snapshot: { type: object, additionalProperties: true }
+        rule: { type: string }
+        agent_suggestion: { type: string }
+        requested_by: { type: string }
+        approved_by: { type: string, nullable: true }
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+    ApprovalList:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/Approval' } }
+        next_cursor: { type: string, nullable: true }
+    ApprovalDecisionRequest:
+      type: object
+      required: [decision]
+      properties:
+        decision: { type: string, enum: [APPROVED, REJECTED] }
+        reason: { type: string }
+        mfa_code: { type: string, description: 必要时需 MFA }
+    ApprovalDecision:
+      type: object
+      properties:
+        approval_id: { type: string }
+        action_id: { type: string }
+        decision: { type: string, enum: [APPROVED, REJECTED] }
+        decided_by: { type: string }
+        decided_at: { type: string, format: date-time }
+        next_status: { $ref: '#/components/schemas/PendingActionStatus' }
+    RagJob:
+      type: object
+      properties:
+        job_id: { type: string }
+        document_id: { type: string }
+        kb_id: { type: string }
+        stage: { $ref: '#/components/schemas/DocumentStatus' }
+        status: { type: string, enum: [RUNNING, SUCCEEDED, FAILED] }
+        ocr_confidence: { type: number, format: float, nullable: true }
+        error_message: { type: string, nullable: true }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time, nullable: true }
+    RagJobList:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/RagJob' } }
+        next_cursor: { type: string, nullable: true }
+    TokenUsage:
+      type: object
+      properties:
+        period: { type: string, enum: [today, month] }
+        date: { type: string }
+        timezone: { type: string, default: "Asia/Shanghai" }
+        total_tokens: { type: integer }
+        soft_limit: { type: integer, description: '200000000' }
+        hard_limit: { type: integer, description: '240000000' }
+        thresholds:
+          type: array
+          items:
+            type: object
+            properties:
+              tokens: { type: integer }
+              level: { type: string, enum: [WARN, HIGH, P1, P0, HARD_STOP] }
+              action: { type: string }
+        breakdown:
+          type: array
+          items:
+            type: object
+            properties:
+              model: { type: string }
+              input_tokens: { type: integer }
+              output_tokens: { type: integer }
+        emergency_quota:
+          type: object
+          properties:
+            activated: { type: boolean }
+            remaining: { type: integer }
+            activated_reason: { type: string, nullable: true }
+            activated_at: { type: string, format: date-time, nullable: true }
+            activated_by: { type: string, nullable: true }
+    AuditEvent:
+      type: object
+      properties:
+        audit_id: { type: string }
+        trace_id: { type: string }
+        run_id: { type: string, nullable: true }
+        tenant_id: { type: string }
+        subject_id: { type: string }
+        action: { type: string }
+        resource_type: { type: string }
+        resource_id: { type: string }
+        decision: { type: string }
+        reason_code: { type: string, nullable: true }
+        obligations: { type: object, additionalProperties: true, nullable: true }
+        policy_version: { type: string, nullable: true }
+        tool_name: { type: string, nullable: true }
+        idempotency_key: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+    AuditEventList:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: '#/components/schemas/AuditEvent' } }
+        next_cursor: { type: string, nullable: true }
+    SystemHealth:
+      type: object
+      properties:
+        api: { type: string, enum: [up, down, degraded] }
+        kafka: { type: string, enum: [up, down, degraded] }
+        mysql: { type: string, enum: [up, down, degraded] }
+        redis: { type: string, enum: [up, down, degraded] }
+        qdrant: { type: string, enum: [up, down, degraded] }
+        minio: { type: string, enum: [up, down, degraded] }
+        provider_glm: { type: string, enum: [up, down, degraded] }
+        provider_qwen: { type: string, enum: [up, down, degraded] }
+        timestamp: { type: string, format: date-time }
+
+    # ------------------------------------------------------------------------
+    # 枚举（集中定义）
+    # ------------------------------------------------------------------------
+    DataClassification:
+      type: string
+      enum: [PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED, GOV_INTERNAL]
+      description: |
+        数据分级（B00 实施文档步骤 5 钉死五值）。
+        详见 docs/security/data-classification.md。
+        RESTRICTED/GOV_INTERNAL 默认禁止外发，需数据责任人批准并配置允许的 Provider 路由。

@@ -1,0 +1,43 @@
+# ============================================================
+# TEI Rerank 本地开发环境（默认 CPU，最少依赖）
+# ============================================================
+# 启动 CPU 版：
+#   docker compose -f docker/docker-compose-tei.yml up -d
+#
+# 启动 NVIDIA GPU 版：
+#   docker compose -f docker/docker-compose-tei.yml -f docker/docker-compose-tei-gpu.yml up -d
+#
+# 验证：
+#   Invoke-RestMethod `
+#     -Uri "http://127.0.0.1:8082/rerank" `
+#     -Method Post `
+#     -ContentType "application/json; charset=utf-8" `
+#     -Body '{"query":"退款需要什么材料","texts":["退货退款需要订单号和商品照片","今天天气不错"],"raw_scores":false}'
+#
+# 设计取舍：
+#   - 只部署 reranker，不复用 embedding 端口，避免和本地 OpenAI-compatible 服务冲突。
+#   - 默认 CPU 镜像能在没有 NVIDIA Docker 的机器上启动；速度较慢但适合功能验证。
+#   - 真正跑 RAG 压测/演示时建议叠加 GPU override，否则 bge-reranker-v2-m3 延迟会偏高。
+# ============================================================
+
+services:
+
+  tei-rerank:
+    image: ${TEI_IMAGE:-ghcr.io/huggingface/text-embeddings-inference:cpu-1.9}
+    container_name: ai-tei-rerank
+    ports:
+      - "${TEI_RERANK_PORT:-8082}:80"
+    environment:
+      # 私有/限流模型需要 HF_TOKEN；公开模型一般可以不配。
+      HF_TOKEN: ${HF_TOKEN:-}
+    volumes:
+      # TEI 会把 HuggingFace 模型权重缓存到 /data，避免每次重启重新下载。
+      - tei-rerank-data:/data
+    command:
+      - --model-id
+      - ${TEI_RERANK_MODEL:-BAAI/bge-reranker-v2-m3}
+    restart: unless-stopped
+
+volumes:
+  tei-rerank-data:
+    name: ai-tei-rerank-data

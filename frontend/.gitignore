@@ -1,0 +1,25 @@
+# 依赖
+node_modules
+.pnpm-store
+
+# 构建产物
+dist
+dist-ssr
+
+# 自动生成的类型声明（由 unplugin 生成）
+src/auto-imports.d.ts
+src/components.d.ts
+
+# 本地环境覆盖
+*.local
+
+# 编辑器
+.vscode/*
+!.vscode/extensions.json
+.idea
+
+# 日志
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*

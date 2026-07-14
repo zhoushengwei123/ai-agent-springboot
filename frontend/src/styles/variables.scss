@@ -1,0 +1,33 @@
+/**
+ * 全局 SCSS 变量
+ * ====================================================================
+ * 客服工作台主题色板。集中定义，方便统一调整视觉风格。
+ * 注意：Element Plus 的主题色覆盖需要在导入 EP 的 SCSS 时处理，
+ *      这里只管自定义业务变量。
+ *
+ * 命名约定：用 $cs- 前缀（customer service），避免与 Element Plus 的
+ *           $--xxx 变量命名冲突。
+ * ====================================================================
+ */
+
+/* 主色（与 Element Plus 默认蓝一致，保证标签/按钮风格统一）*/
+$cs-color-primary: #0f766e;
+
+/* 客服工作台常用语义色 */
+$cs-color-success: #67c23a;
+$cs-color-warning: #e6a23c;
+$cs-color-danger: #f56c6c;
+$cs-color-info: #909399;
+
+/* 布局尺寸 */
+$cs-layout-sidebar-width: 220px;
+$cs-layout-sidebar-collapsed-width: 64px;
+$cs-layout-header-height: 56px;
+
+/* 背景与边框 */
+$cs-bg-page: #f3f7f8;
+$cs-bg-card: #ffffff;
+$cs-border-color: #e4e7ed;
+
+/* 阴影 */
+$cs-shadow-card: 0 4px 18px rgba(18, 54, 69, 0.05);

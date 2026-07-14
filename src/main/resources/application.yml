@@ -206,6 +206,24 @@ internal-api:
 # 不影响旧学习阶段的 llm.rag 配置。
 customer:
   agent:
+    # ============================================================
+    # 第 9.5 阶段：/chat-graph 结构化多意图任务规划
+    # ============================================================
+    multi-intent:
+      # 总开关。false 时不调用 Planner LLM，仍用确定性规则生成一个可审计任务总账。
+      enabled: ${CUSTOMER_AGENT_MULTI_INTENT_ENABLED:true}
+      # 模型故障或本地调试时可以单独关闭；规则兜底不会把接口打成 500。
+      llm-enabled: ${CUSTOMER_AGENT_MULTI_INTENT_LLM_ENABLED:true}
+      # 本地 OpenAI 兼容服务可能不支持原生 json_schema，默认依赖 validateSchema() 自校正。
+      use-provider-structured-output: ${CUSTOMER_AGENT_MULTI_INTENT_PROVIDER_SCHEMA:false}
+      # 一轮最多处理 3 个子任务。超过时生成 NEED_CLARIFICATION，不静默丢弃。
+      max-tasks: 3
+      # 规划是确定性判定任务，不需要创造性。
+      temperature: 0.0
+      # Planner 属于前置步骤，超时后应快速回退规则计划，不能吃掉 RAG/Tool 延迟预算。
+      planner-timeout: 1500ms
+      # 低置信子任务只能追问，不能自动调用业务工具。
+      min-task-confidence: 0.60
     eval:
       cost:
         # 评估看板成本估算开关。当前 chatWithGraph 没有统一拿到供应商 usage，
@@ -307,6 +325,11 @@ customer:
       keyword-weight: 1.15
       # 注入 ChatClient 的知识库上下文最大字符数。
       max-context-chars: 4500
+      # KnowledgeAgent 的受预算多路召回：原问题始终保留；只有短且无业务编号的问题才增加确定性同义变体。
+      multi-query-enabled: true
+      # 包含原问题在内最多 3 条，避免一次检索放大为不可控的 embedding/ES 成本。
+      multi-query-max-queries: 3
+      multi-query-max-question-chars: 80
     # ============================================================
     # Query 改写配置（阶段：query-rewrite）
     # ------------------------------------------------------------

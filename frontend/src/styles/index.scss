@@ -1,0 +1,116 @@
+/**
+ * 全局基础样式
+ * ====================================================================
+ * 覆盖浏览器默认样式，定义全局通用类。EP 的样式通过按需引入自动注入，不在此处导入。
+ * ====================================================================
+ */
+@use './variables.scss' as *;
+
+/* 全局重置 */
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  font-size: 14px;
+  color: #303133;
+  background-color: $cs-bg-page;
+  -webkit-font-smoothing: antialiased;
+}
+
+:root {
+  --el-color-primary: #0f766e;
+  --el-color-primary-light-3: #4b9a94;
+  --el-color-primary-light-5: #87bbb7;
+  --el-color-primary-light-7: #c2dcda;
+  --el-color-primary-light-9: #eef7f6;
+  --el-border-radius-base: 8px;
+  --el-font-size-base: 13px;
+}
+
+/* 滚动条美化（客服工作台列表/消息流常需要滚动）*/
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  background: #c0c4cc;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #909399;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* 通用页面容器：内容卡片带内边距 */
+.page-container {
+  padding: 16px;
+  height: 100%;
+  overflow: auto;
+}
+
+/* 通用卡片 */
+.cs-card {
+  background: $cs-bg-card;
+  border-radius: 6px;
+  box-shadow: $cs-shadow-card;
+}
+
+button,
+a,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+/* 文本省略（单行）*/
+.text-ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* flex 工具类 */
+.flex {
+  display: flex;
+}
+.flex-col {
+  display: flex;
+  flex-direction: column;
+}
+.flex-1 {
+  flex: 1;
+  min-width: 0;
+}
+.flex-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.flex-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.gap-4 {
+  gap: 4px;
+}
+.gap-8 {
+  gap: 8px;
+}
+.gap-12 {
+  gap: 12px;
+}

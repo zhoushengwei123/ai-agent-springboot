@@ -1,0 +1,139 @@
+{
+  "scenario": "业务场景草稿 → 审核 → 发布",
+  "description": "B00 验收场景 5：覆盖场景生命周期 DRAFT → REVIEWING → PUBLISHED → RETIRED。校验发布需审批、不破坏暂停中的旧 Run。",
+  "steps": [
+    {
+      "step": 1,
+      "name": "创建场景草稿（DRAFT）",
+      "request": {
+        "method": "POST",
+        "path": "/admin/v1/scenes",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOi...admin",
+          "Content-Type": "application/json",
+          "x-idempotency-key": "01J-scene-create-001"
+        },
+        "body": {
+          "scene_code": "ride_ticket_after_sales",
+          "intents": ["ORDER_QUERY", "TICKET_CHANGE", "TICKET_REFUND", "POLICY_QUERY", "HUMAN_HANDOFF"],
+          "agents": ["order_agent", "policy_rag_agent", "after_sales_agent", "handoff_agent"],
+          "knowledge_bases": ["traffic_policy", "ticket_policy"],
+          "tools": ["query_order", "calculate_refund", "change_ticket", "refund_ticket", "create_handoff"],
+          "approval_tools": ["change_ticket", "refund_ticket"],
+          "primary_model": "glm-4.5",
+          "fallback_model": "qwen-27b"
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "scene_id": "scene-100",
+          "tenant_id": "t-1001",
+          "scene_code": "ride_ticket_after_sales",
+          "version": 12,
+          "status": "DRAFT",
+          "intents": ["ORDER_QUERY", "TICKET_CHANGE", "TICKET_REFUND", "POLICY_QUERY", "HUMAN_HANDOFF"],
+          "agents": ["order_agent", "policy_rag_agent", "after_sales_agent", "handoff_agent"],
+          "knowledge_bases": ["traffic_policy", "ticket_policy"],
+          "tools": ["query_order", "calculate_refund", "change_ticket", "refund_ticket", "create_handoff"],
+          "approval_tools": ["change_ticket", "refund_ticket"],
+          "primary_model": "glm-4.5",
+          "fallback_model": "qwen-27b",
+          "max_agents_per_run": 3,
+          "max_parallel_agents": 2,
+          "max_iterations": 6,
+          "max_tool_calls": 8,
+          "max_tokens_per_run": 12000
+        }
+      }
+    },
+    {
+      "step": 2,
+      "name": "提交审核（REVIEWING）",
+      "request": {
+        "method": "POST",
+        "path": "/admin/v1/scenes/scene-100/review",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOi...admin",
+          "x-idempotency-key": "01J-scene-review-001"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "scene_id": "scene-100",
+          "scene_code": "ride_ticket_after_sales",
+          "version": 12,
+          "status": "REVIEWING",
+          "note": "场景进入审核流程，等待 policy_reviewer 审批"
+        }
+      }
+    },
+    {
+      "step": 3,
+      "name": "发布场景版本（PUBLISHED，需审批）",
+      "request": {
+        "method": "POST",
+        "path": "/admin/v1/scenes/scene-100/publish",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOi...reviewer",
+          "x-idempotency-key": "01J-scene-publish-001"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "scene_id": "scene-100",
+          "scene_code": "ride_ticket_after_sales",
+          "version": 12,
+          "status": "PUBLISHED",
+          "previous_version": 11,
+          "published_at": "2026-07-12T10:30:00+08:00",
+          "published_by": "u-4001"
+        },
+        "note": "发布必须经过权限校验和审批。新版本不破坏暂停中的旧 Run（graph_version 兼容性保证）"
+      }
+    },
+    {
+      "step": 4,
+      "name": "查询场景列表（按状态筛选）",
+      "request": {
+        "method": "GET",
+        "path": "/admin/v1/scenes?status=PUBLISHED",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOi...admin"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": [
+            {
+              "scene_id": "scene-100",
+              "scene_code": "ride_ticket_after_sales",
+              "version": 12,
+              "status": "PUBLISHED",
+              "intents": ["ORDER_QUERY", "TICKET_CHANGE", "TICKET_REFUND", "POLICY_QUERY", "HUMAN_HANDOFF"],
+              "primary_model": "glm-4.5"
+            }
+          ],
+          "next_cursor": null
+        }
+      }
+    },
+    {
+      "step": 5,
+      "name": "场景生命周期 4 态枚举覆盖",
+      "scene_status_lifecycle": {
+        "states": [
+          { "status": "DRAFT", "description": "草稿，可编辑" },
+          { "status": "REVIEWING", "description": "审核中，不可编辑" },
+          { "status": "PUBLISHED", "description": "已发布，生效中" },
+          { "status": "RETIRED", "description": "已退役，不再加载新 Run" }
+        ],
+        "transitions": "DRAFT -> REVIEWING -> PUBLISHED -> RETIRED",
+        "constraint": "发布需审批；不能直接在线修改正在运行的版本；RETIRED 后新 Run 不再加载该版本"
+      }
+    }
+  ]
+}
